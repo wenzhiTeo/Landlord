@@ -1,5 +1,5 @@
 import XCTest
-@testable import PortScopeCore
+@testable import LandlordCore
 
 final class PsParserAndFormattersTests: XCTestCase {
     func testPsParserPreservesLongUntruncatedCommand() throws {

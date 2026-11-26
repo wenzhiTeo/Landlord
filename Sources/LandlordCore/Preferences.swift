@@ -91,13 +91,13 @@ public enum AppThemePreference: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-public final class PortScopePreferences {
+public final class LandlordPreferences {
     public enum Keys {
-        public static let devOnly = "portscope.devOnly"
-        public static let terminalApp = "portscope.terminalApp"
-        public static let theme = "portscope.theme"
-        public static let language = "portscope.language"
-        public static let savedServices = "portscope.savedServices"
+        public static let devOnly = "landlord.devOnly"
+        public static let terminalApp = "landlord.terminalApp"
+        public static let theme = "landlord.theme"
+        public static let language = "landlord.language"
+        public static let savedServices = "landlord.savedServices"
     }
 
     private let defaults: UserDefaults

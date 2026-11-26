@@ -1,5 +1,5 @@
 import XCTest
-@testable import PortScopeCore
+@testable import LandlordCore
 
 final class LsofParserTests: XCTestCase {
     func testParseAndDeduplicateIPv4IPv6AndMultiPort() throws {

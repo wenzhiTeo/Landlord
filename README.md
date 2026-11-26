@@ -1,27 +1,27 @@
 <div align="center">
 
-# PortScope
+# Landlord
 
-**A lightweight, 100% local macOS menu bar utility for inspecting, restarting, launching, and stopping local development servers.**
+**Know who's living on your ports.** A lightweight, 100% local macOS menu bar utility for inspecting, restarting, launching, and stopping local development servers.
 
-[![Release](https://img.shields.io/github/v/release/wenzhiTeo/PortScope?style=flat-square&color=2563eb)](https://github.com/wenzhiTeo/PortScope/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/wenzhiTeo/PortScope/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/wenzhiTeo/PortScope/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/wenzhiTeo/Landlord?style=flat-square&color=2563eb)](https://github.com/wenzhiTeo/Landlord/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/wenzhiTeo/Landlord/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/wenzhiTeo/Landlord/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/macOS-13%2B%20Universal-1a1d23?style=flat-square&logo=apple&logoColor=white)](#installation)
 [![Swift](https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white)](Package.swift)
 [![Dependencies](https://img.shields.io/badge/dependencies-0-15803d?style=flat-square)](#security--privacy-model)
-[![License](https://img.shields.io/github/license/wenzhiTeo/PortScope?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/github/license/wenzhiTeo/Landlord?style=flat-square)](LICENSE)
 
 <br/>
 
-<img src="docs/screenshots/hero-preview.png" alt="PortScope — Running Services & Saved Services Preview" width="880" />
+<img src="docs/screenshots/hero-preview.png" alt="Landlord — Running Services & Saved Services Preview" width="880" />
 
 </div>
 
 ---
 
-## Why PortScope?
+## Why Landlord?
 
-When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a PID — not which project, script, or folder owns that port. PortScope lives quietly in your macOS menu bar (`0%` idle CPU, zero background polling, zero outbound network connections) and gives you complete process provenance with one-click control:
+When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a PID — not which project, script, or folder owns that port. Landlord lives quietly in your macOS menu bar (`0%` idle CPU, zero background polling, zero outbound network connections) and gives you complete process provenance with one-click control:
 
 - **Menu Bar Live Count**: Native SwiftUI `MenuBarExtra` (`LSUIElement = YES`, no Dock icon) displaying the active dev service count. Refreshes on demand whenever you open the menu (shows cached results immediately while updating in the background).
 - **Full Provenance**:
@@ -71,7 +71,7 @@ When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a P
 
 ## Security & Privacy Model
 
-PortScope is designed to be auditable in minutes:
+Landlord is designed to be auditable in minutes:
 
 - **Zero third-party dependencies**: Pure Swift 5.9+ and Apple SDKs (`SwiftUI`, `AppKit`, `Foundation`, `Darwin`).
 - **Zero network activity**: No `URLSession`, `Network.framework`, `CFNetwork`, sockets, tunnels (`cloudflared`/`ngrok`), analytics, crash reporting, or auto-updaters.
@@ -94,23 +94,23 @@ Run `./scripts/compliance-check.sh` (or `make audit`) to automatically verify bo
 
 ### Option 1: Download Prebuilt App (GitHub Releases)
 
-1. Download the latest `PortScope-vX.Y.Z-macos-universal.dmg` (or `.zip`) from the [Releases](https://github.com/wenzhiTeo/PortScope/releases/latest) page (supports both Apple Silicon and Intel Macs on macOS 13+).
-2. Drag `PortScope.app` into `/Applications`.
+1. Download the latest `Landlord-vX.Y.Z-macos-universal.dmg` (or `.zip`) from the [Releases](https://github.com/wenzhiTeo/Landlord/releases/latest) page (supports both Apple Silicon and Intel Macs on macOS 13+).
+2. Drag `Landlord.app` into `/Applications`.
 3. Since releases are ad-hoc signed without a paid Apple Developer ID, clear the macOS quarantine attribute once on first launch:
    ```bash
-   xattr -dr com.apple.quarantine /Applications/PortScope.app
+   xattr -dr com.apple.quarantine /Applications/Landlord.app
    ```
 
 ### Option 2: Build from Source (No Gatekeeper Prompt)
 
 ```bash
-# Build Release app bundle (build/PortScope.app)
+# Build Release app bundle (build/Landlord.app)
 make app
 
 # Launch directly
-open ./build/PortScope.app
+open ./build/Landlord.app
 
-# Build, install to /Applications/PortScope.app, and launch
+# Build, install to /Applications/Landlord.app, and launch
 make install
 
 # Build Universal binary + DMG/ZIP/SHA256 release artifacts locally
@@ -123,7 +123,7 @@ make test
 make audit
 
 # Run live OS end-to-end tests (spawns temporary local Python/Node/uvicorn/Go servers)
-PORTSCOPE_RUN_LIVE_E2E=1 swift test
+LANDLORD_RUN_LIVE_E2E=1 swift test
 ```
 
 You can also open `Package.swift` directly in Xcode.
@@ -142,7 +142,7 @@ git push origin v1.0.1
 ## Project Layout
 
 ```text
-PortScope/
+Landlord/
 ├── Package.swift                             # Swift 5.9+, zero external dependencies
 ├── Makefile                                  # test / build / app / release / install / audit
 ├── Resources/
@@ -150,7 +150,7 @@ PortScope/
 ├── docs/
 │   └── screenshots/                          # Retina UI previews for README
 ├── Sources/
-│   ├── PortScopeCore/                        # Pure data & process engine (unit-testable)
+│   ├── LandlordCore/                        # Pure data & process engine (unit-testable)
 │   │   ├── Models.swift                      # PortService, ListeningEndpoint, ScanSnapshot
 │   │   ├── Formatters.swift                  # etime parser, Java -jar/main-class extractor
 │   │   ├── Preferences.swift                 # UserDefaults preferences (language, terminal, theme)
@@ -164,16 +164,16 @@ PortScope/
 │   │   ├── RestartCommandResolver.swift      # Smart restart command inference
 │   │   ├── SavedService.swift                # Saved service profiles & live matching
 │   │   └── ServiceLauncher.swift             # Detached launcher + in-memory output ring buffer
-│   └── PortScope/                            # Native SwiftUI MenuBarExtra app
-│       ├── PortScopeApp.swift
-│       ├── PortScopeViewModel.swift
+│   └── Landlord/                            # Native SwiftUI MenuBarExtra app
+│       ├── LandlordApp.swift
+│       ├── LandlordViewModel.swift
 │       ├── MenuBarPopoverView.swift
 │       ├── PortRowView.swift
 │       ├── SavedServicesView.swift
 │       ├── WorkspaceActions.swift
 │       ├── Localization.swift
 │       └── Theme.swift
-├── Tests/PortScopeCoreTests/
+├── Tests/LandlordCoreTests/
 └── scripts/
     ├── generate-icon.swift                   # Programmatic AppIcon.icns generator
     ├── build-app.sh                          # Native/Universal build, DMG/ZIP packaging & ad-hoc sign

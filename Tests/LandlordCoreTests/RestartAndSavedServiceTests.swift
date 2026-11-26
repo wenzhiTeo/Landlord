@@ -1,5 +1,5 @@
 import XCTest
-@testable import PortScopeCore
+@testable import LandlordCore
 
 private struct StubFileChecker: FileExistenceChecking {
     let paths: Set<String>
@@ -92,7 +92,7 @@ final class RestartAndSavedServiceTests: XCTestCase {
     }
 
     func testSavedServiceEnvParsingPersistenceAndLiveMatching() {
-        let suiteName = "com.portscope.saved.tests.\(UUID().uuidString)"
+        let suiteName = "com.landlord.saved.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

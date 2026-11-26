@@ -214,7 +214,7 @@ public struct ProcessTerminator: Sendable {
         if Self.protectedShellNames.contains(baseName) {
             // Protect interactive shells (`-zsh`, `/bin/zsh -il`, `bash`, `fish`, `tmux`, `screen`, `login`).
             // Allow single-command runner shells (`zsh -c`, `zsh -lc`, `zsh -ilc`, `sh -c`, `bash -c`)
-            // which own only that single launched service (e.g. `npm` wrappers or PortScope-launched services).
+            // which own only that single launched service (e.g. `npm` wrappers or Landlord-launched services).
             return isSingleCommandShellWrapper(baseName: baseName, command: leader.command)
         }
 

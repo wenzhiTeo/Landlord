@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct PortScopeTheme {
+struct LandlordTheme {
     let colorScheme: ColorScheme
 
     var isLight: Bool { colorScheme == .light }

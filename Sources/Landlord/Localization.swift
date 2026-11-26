@@ -1,5 +1,5 @@
 import Foundation
-import PortScopeCore
+import LandlordCore
 
 /// Type-safe EN/ZH UI copy (English by default, switchable live in Settings).
 struct L10n {
@@ -11,7 +11,7 @@ struct L10n {
 
     // Menu bar & Header
     func menuBarAccessibility(devCount: Int) -> String {
-        t("PortScope, \(devCount) dev services", "PortScope，\(devCount) 个开发服务")
+        t("Landlord, \(devCount) dev services", "Landlord，\(devCount) 个开发服务")
     }
     func devCountBadge(_ count: Int) -> String {
         t("\(count) dev", "\(count) 开发服务")

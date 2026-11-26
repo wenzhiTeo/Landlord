@@ -1,13 +1,13 @@
 import XCTest
-@testable import PortScopeCore
+@testable import LandlordCore
 
 final class PreferencesAndPathTests: XCTestCase {
     func testPreferencesDefaultsAndPersistenceInUserDefaults() {
-        let suiteName = "com.portscope.tests.\(UUID().uuidString)"
+        let suiteName = "com.landlord.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let prefs = PortScopePreferences(defaults: defaults)
+        let prefs = LandlordPreferences(defaults: defaults)
         // Defaults: devOnly = true, terminal = .terminal, theme = .light, language = .english
         XCTAssertTrue(prefs.devOnly)
         XCTAssertEqual(prefs.terminalApp, .terminal)
@@ -19,7 +19,7 @@ final class PreferencesAndPathTests: XCTestCase {
         prefs.theme = .dark
         prefs.language = .chinese
 
-        let reloaded = PortScopePreferences(defaults: defaults)
+        let reloaded = LandlordPreferences(defaults: defaults)
         XCTAssertFalse(reloaded.devOnly)
         XCTAssertEqual(reloaded.terminalApp, .iterm)
         XCTAssertEqual(reloaded.theme, .dark)
@@ -35,7 +35,7 @@ final class PreferencesAndPathTests: XCTestCase {
 
     func testChineseAndSpaceDirectoryURLHandling() throws {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("portscope_path_test_\(UUID().uuidString.prefix(6))", isDirectory: true)
+            .appendingPathComponent("landlord_path_test_\(UUID().uuidString.prefix(6))", isDirectory: true)
         let dir = base.appendingPathComponent("中文 目录 with spaces", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: base) }

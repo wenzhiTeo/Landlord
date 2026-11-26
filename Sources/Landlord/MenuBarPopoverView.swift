@@ -1,21 +1,21 @@
 import AppKit
-import PortScopeCore
+import LandlordCore
 import SwiftUI
 
 struct MenuBarPopoverView: View {
-    @ObservedObject var viewModel: PortScopeViewModel
+    @ObservedObject var viewModel: LandlordViewModel
     @Environment(\.colorScheme) private var systemColorScheme
 
     private var l10n: L10n { viewModel.l10n }
 
-    private var theme: PortScopeTheme {
+    private var theme: LandlordTheme {
         let resolved: ColorScheme
         switch viewModel.theme {
         case .light: resolved = .light
         case .dark: resolved = .dark
         case .system: resolved = systemColorScheme
         }
-        return PortScopeTheme(colorScheme: resolved)
+        return LandlordTheme(colorScheme: resolved)
     }
 
     var body: some View {
@@ -58,7 +58,7 @@ struct MenuBarPopoverView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(theme.accent)
 
-            Text("PortScope")
+            Text("Landlord")
                 .font(.system(size: 13.5, weight: .bold))
                 .foregroundColor(theme.primaryText)
 

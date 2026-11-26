@@ -1,4 +1,4 @@
-import PortScopeCore
+import LandlordCore
 import SwiftUI
 
 struct PortRowView: View {
@@ -8,7 +8,7 @@ struct PortRowView: View {
     let isSaved: Bool
     let restartability: Restartability
     let stopPhase: StopPhase
-    let theme: PortScopeTheme
+    let theme: LandlordTheme
     let l10n: L10n
 
     let onToggleExpand: () -> Void
@@ -463,7 +463,7 @@ struct IconActionButton: View {
     let helpText: String
     var isDisabled: Bool = false
     var tint: Color? = nil
-    let theme: PortScopeTheme
+    let theme: LandlordTheme
     let action: () -> Void
 
     @State private var isHovered: Bool = false

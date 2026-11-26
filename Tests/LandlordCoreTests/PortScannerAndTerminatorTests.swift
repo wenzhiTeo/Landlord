@@ -1,6 +1,6 @@
 import XCTest
 import Darwin
-@testable import PortScopeCore
+@testable import LandlordCore
 
 private final class MockCommandRunner: SystemCommandRunning, @unchecked Sendable {
     private let lock = NSLock()

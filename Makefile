@@ -13,13 +13,13 @@ release:
 	./scripts/build-app.sh --universal --package
 
 run: app
-	open ./build/PortScope.app
+	open ./build/Landlord.app
 
 install: app
-	pkill -x PortScope 2>/dev/null || true
-	rm -rf /Applications/PortScope.app
-	cp -R ./build/PortScope.app /Applications/PortScope.app
-	open /Applications/PortScope.app
+	pkill -x Landlord 2>/dev/null || true
+	rm -rf /Applications/Landlord.app
+	cp -R ./build/Landlord.app /Applications/Landlord.app
+	open /Applications/Landlord.app
 
 audit: app
 	./scripts/compliance-check.sh

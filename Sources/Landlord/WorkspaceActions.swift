@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import PortScopeCore
+import LandlordCore
 
 /// Local system actions using AppKit APIs directly (no shell string interpolation, no AppleScript, no network requests).
 @MainActor

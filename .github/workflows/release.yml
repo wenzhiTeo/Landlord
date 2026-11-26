@@ -33,7 +33,7 @@ jobs:
       - name: Run unit tests
         run: swift test
 
-      - name: Build Universal PortScope.app and package DMG/ZIP
+      - name: Build Universal Landlord.app and package DMG/ZIP
         run: ./scripts/build-app.sh --universal --package --version "${{ steps.version.outputs.tag }}"
 
       - name: Run compliance & binary linkage audit
@@ -45,16 +45,16 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           cat <<'EOF' > release-notes.md
-          ## PortScope __TAG__
+          ## Landlord __TAG__
 
           Universal macOS build (`arm64` Apple Silicon + `x86_64` Intel, macOS 13+).
 
           ### Installation
-          1. Download `PortScope-__TAG__-macos-universal.dmg` (or `.zip`) below.
-          2. Drag **PortScope.app** into `/Applications`.
+          1. Download `Landlord-__TAG__-macos-universal.dmg` (or `.zip`) below.
+          2. Drag **Landlord.app** into `/Applications`.
           3. **First launch (unsigned open-source build):** Because this build is ad-hoc signed without a paid Apple Developer ID, macOS Gatekeeper flags downloaded binaries. Clear the quarantine flag once:
              ```bash
-             xattr -dr com.apple.quarantine /Applications/PortScope.app
+             xattr -dr com.apple.quarantine /Applications/Landlord.app
              ```
              Alternatively, build directly from source with `make install` (no Gatekeeper prompt).
 
@@ -72,7 +72,7 @@ jobs:
               build/dist/*.dmg \
               build/dist/*.zip \
               build/dist/SHA256SUMS.txt \
-              --title "PortScope ${TAG}" \
+              --title "Landlord ${TAG}" \
               --notes-file release-notes.md \
               --generate-notes
           fi

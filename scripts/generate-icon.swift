@@ -67,7 +67,7 @@ func renderIcon(size: Int) -> Data? {
     cg.addPath(bgPath)
     cg.strokePath()
 
-    // Draw crisp geometric "PortScope" emblem: radar rings + 3 listening port nodes
+    // Draw crisp geometric "Landlord" emblem: radar rings + 3 listening port nodes
     let center = CGPoint(x: s * 0.5, y: s * 0.5)
     let outerR = rect.width * 0.34
     let innerR = rect.width * 0.19

@@ -1,5 +1,5 @@
 import AppKit
-import PortScopeCore
+import LandlordCore
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -10,9 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct PortScopeApp: App {
+struct LandlordApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var viewModel = PortScopeViewModel()
+    @StateObject private var viewModel = LandlordViewModel()
 
     var body: some Scene {
         MenuBarExtra {

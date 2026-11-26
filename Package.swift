@@ -2,34 +2,34 @@
 import PackageDescription
 
 let package = Package(
-    name: "PortScope",
+    name: "Landlord",
     platforms: [
         .macOS(.v13)
     ],
     products: [
         .library(
-            name: "PortScopeCore",
-            targets: ["PortScopeCore"]
+            name: "LandlordCore",
+            targets: ["LandlordCore"]
         ),
         .executable(
-            name: "PortScope",
-            targets: ["PortScope"]
+            name: "Landlord",
+            targets: ["Landlord"]
         )
     ],
     targets: [
         .target(
-            name: "PortScopeCore",
-            path: "Sources/PortScopeCore"
+            name: "LandlordCore",
+            path: "Sources/LandlordCore"
         ),
         .executableTarget(
-            name: "PortScope",
-            dependencies: ["PortScopeCore"],
-            path: "Sources/PortScope"
+            name: "Landlord",
+            dependencies: ["LandlordCore"],
+            path: "Sources/Landlord"
         ),
         .testTarget(
-            name: "PortScopeCoreTests",
-            dependencies: ["PortScopeCore"],
-            path: "Tests/PortScopeCoreTests"
+            name: "LandlordCoreTests",
+            dependencies: ["LandlordCore"],
+            path: "Tests/LandlordCoreTests"
         )
     ]
 )

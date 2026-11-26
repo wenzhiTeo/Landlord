@@ -1,9 +1,9 @@
-import PortScopeCore
+import LandlordCore
 import SwiftUI
 
 struct SavedServicesView: View {
-    @ObservedObject var viewModel: PortScopeViewModel
-    let theme: PortScopeTheme
+    @ObservedObject var viewModel: LandlordViewModel
+    let theme: LandlordTheme
 
     private var l10n: L10n { viewModel.l10n }
 
@@ -227,7 +227,7 @@ private struct SavedServiceRowCard: View {
     let isRestarting: Bool
     let output: LaunchOutputSnapshot?
     let isOutputExpanded: Bool
-    let theme: PortScopeTheme
+    let theme: LandlordTheme
     let l10n: L10n
 
     let onStart: () -> Void

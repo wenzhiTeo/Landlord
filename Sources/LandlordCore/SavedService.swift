@@ -123,7 +123,7 @@ public final class SavedServiceStore {
 
     public init(
         defaults: UserDefaults = .standard,
-        key: String = PortScopePreferences.Keys.savedServices
+        key: String = LandlordPreferences.Keys.savedServices
     ) {
         self.defaults = defaults
         self.key = key

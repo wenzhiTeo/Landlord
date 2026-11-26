@@ -1,5 +1,5 @@
 import Foundation
-import PortScopeCore
+import LandlordCore
 import SwiftUI
 
 enum PopoverTab: String, CaseIterable, Identifiable {
@@ -44,7 +44,7 @@ struct SavedServiceDraft: Identifiable, Equatable {
 }
 
 @MainActor
-final class PortScopeViewModel: ObservableObject {
+final class LandlordViewModel: ObservableObject {
     @Published private(set) var snapshot: ScanSnapshot?
     @Published private(set) var isScanning: Bool = false
     @Published var selectedTab: PopoverTab = .running
@@ -85,7 +85,7 @@ final class PortScopeViewModel: ObservableObject {
     private let terminator: ProcessTerminator
     private let restartResolver: RestartCommandResolver
     private let launcher: ServiceLauncher
-    private let preferences: PortScopePreferences
+    private let preferences: LandlordPreferences
     private let savedStore: SavedServiceStore
 
     private var timedOutPIDs: Set<Int32> = []
@@ -98,7 +98,7 @@ final class PortScopeViewModel: ObservableObject {
         terminator: ProcessTerminator = ProcessTerminator(),
         restartResolver: RestartCommandResolver = RestartCommandResolver(),
         launcher: ServiceLauncher = ServiceLauncher(),
-        preferences: PortScopePreferences = PortScopePreferences(),
+        preferences: LandlordPreferences = LandlordPreferences(),
         savedStore: SavedServiceStore = SavedServiceStore()
     ) {
         self.scanner = scanner

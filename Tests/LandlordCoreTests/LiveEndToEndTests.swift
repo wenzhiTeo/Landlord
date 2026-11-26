@@ -1,12 +1,12 @@
 import XCTest
 import Darwin
-@testable import PortScopeCore
+@testable import LandlordCore
 
 /// Real end-to-end integration tests verifying live macOS `lsof`/`ps` scanning,
 /// dev service filtering, multi-runtime detection, Chinese/space CWDs, long commands,
 /// process-group termination (npm watcher, uvicorn --reload, go run), and SIGTERM->SIGKILL flow.
 ///
-/// Enable by setting `PORTSCOPE_RUN_LIVE_E2E=1` (keeps default `swift test` fast and hermetic).
+/// Enable by setting `LANDLORD_RUN_LIVE_E2E=1` (keeps default `swift test` fast and hermetic).
 final class LiveEndToEndTests: XCTestCase {
     private var spawnedPGIDs: [Int32] = []
     private var tempDirs: [URL] = []
@@ -27,8 +27,8 @@ final class LiveEndToEndTests: XCTestCase {
 
     private func requireLiveE2EEnabled() throws {
         try XCTSkipUnless(
-            ProcessInfo.processInfo.environment["PORTSCOPE_RUN_LIVE_E2E"] == "1",
-            "Set PORTSCOPE_RUN_LIVE_E2E=1 to run live OS process integration tests"
+            ProcessInfo.processInfo.environment["LANDLORD_RUN_LIVE_E2E"] == "1",
+            "Set LANDLORD_RUN_LIVE_E2E=1 to run live OS process integration tests"
         )
     }
 
@@ -68,7 +68,7 @@ final class LiveEndToEndTests: XCTestCase {
     func testPythonLongCommandChineseSpaceCWDAndGracefulStop() async throws {
         try requireLiveE2EEnabled()
 
-        let projectRoot = makeTempDir(named: "portscope_e2e_中文 项目")
+        let projectRoot = makeTempDir(named: "landlord_e2e_中文 项目")
         let subDir = projectRoot.appendingPathComponent("服务 子目录", isDirectory: true)
         try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
         try "[project]\nname = \"demo\"\n".write(
@@ -96,8 +96,8 @@ final class LiveEndToEndTests: XCTestCase {
         )
 
         let service = try await waitForDevService(onPort: 18761, timeoutSeconds: 8)
-        XCTAssertEqual(service.projectName, "portscope_e2e_中文 项目")
-        XCTAssertTrue(service.cwd?.hasSuffix("/portscope_e2e_中文 项目/服务 子目录") == true, "Unexpected cwd: \(service.cwd ?? "nil")")
+        XCTAssertEqual(service.projectName, "landlord_e2e_中文 项目")
+        XCTAssertTrue(service.cwd?.hasSuffix("/landlord_e2e_中文 项目/服务 子目录") == true, "Unexpected cwd: \(service.cwd ?? "nil")")
         XCTAssertGreaterThan(service.command.count, 200, "Command was truncated: \(service.command)")
         XCTAssertTrue(service.command.contains(longTag))
         XCTAssertTrue(service.matches(query: "18761"))
@@ -111,11 +111,11 @@ final class LiveEndToEndTests: XCTestCase {
         try requireLiveE2EEnabled()
 
         let npmPath = resolveExecutable("npm")
-        let projectDir = makeTempDir(named: "portscope_e2e_vite_app")
+        let projectDir = makeTempDir(named: "landlord_e2e_vite_app")
 
         let packageJSON = """
         {
-          "name": "portscope-e2e-vite-app",
+          "name": "landlord-e2e-vite-app",
           "scripts": {
             "dev": "node watcher.js"
           }
@@ -150,7 +150,7 @@ final class LiveEndToEndTests: XCTestCase {
         )
 
         let service = try await waitForDevService(onPort: 18762, timeoutSeconds: 10)
-        XCTAssertEqual(service.projectName, "portscope_e2e_vite_app")
+        XCTAssertEqual(service.projectName, "landlord_e2e_vite_app")
         XCTAssertEqual(service.ports, [18762, 18763])
         XCTAssertEqual(service.primaryPort, 18762)
         XCTAssertNotNil(service.parentCommand, "Expected parent watcher command to be populated")
@@ -168,7 +168,7 @@ final class LiveEndToEndTests: XCTestCase {
         try requireLiveE2EEnabled()
 
         let pythonPath = resolveExecutable("python3")
-        let projectDir = makeTempDir(named: "portscope_e2e_fastapi")
+        let projectDir = makeTempDir(named: "landlord_e2e_fastapi")
 
         try "[project]\nname = \"fastapi-demo\"\n".write(
             to: projectDir.appendingPathComponent("pyproject.toml"),
@@ -189,8 +189,8 @@ final class LiveEndToEndTests: XCTestCase {
         )
 
         let service = try await waitForDevService(onPort: 18764, timeoutSeconds: 10)
-        XCTAssertEqual(service.projectName, "portscope_e2e_fastapi")
-        XCTAssertTrue(service.cwd?.hasSuffix("/portscope_e2e_fastapi") == true)
+        XCTAssertEqual(service.projectName, "landlord_e2e_fastapi")
+        XCTAssertTrue(service.cwd?.hasSuffix("/landlord_e2e_fastapi") == true)
 
         let outcome = await ProcessTerminator().stopGracefully(service: service)
         XCTAssertEqual(outcome, .stopped)
@@ -205,9 +205,9 @@ final class LiveEndToEndTests: XCTestCase {
         try requireLiveE2EEnabled()
 
         let goPath = resolveExecutable("go")
-        let projectDir = makeTempDir(named: "portscope_e2e_go_svc")
+        let projectDir = makeTempDir(named: "landlord_e2e_go_svc")
 
-        try "module example.com/portscope-e2e-go\n\ngo 1.21\n".write(
+        try "module example.com/landlord-e2e-go\n\ngo 1.21\n".write(
             to: projectDir.appendingPathComponent("go.mod"),
             atomically: true,
             encoding: .utf8
@@ -233,8 +233,8 @@ final class LiveEndToEndTests: XCTestCase {
         )
 
         let service = try await waitForDevService(onPort: 18765, timeoutSeconds: 15)
-        XCTAssertEqual(service.projectName, "portscope_e2e_go_svc")
-        XCTAssertEqual(service.displayName, "portscope_e2e_go_svc")
+        XCTAssertEqual(service.projectName, "landlord_e2e_go_svc")
+        XCTAssertEqual(service.displayName, "landlord_e2e_go_svc")
         XCTAssertTrue(service.isLANVisible, "0.0.0.0 binding must trigger LAN visibility badge")
         XCTAssertTrue(service.parentCommand?.contains("go") == true, "Expected go run parent command, got: \(service.parentCommand ?? "nil")")
 
@@ -252,7 +252,7 @@ final class LiveEndToEndTests: XCTestCase {
         try requireLiveE2EEnabled()
 
         let pythonPath = resolveExecutable("python3")
-        let projectDir = makeTempDir(named: "portscope_e2e_stubborn")
+        let projectDir = makeTempDir(named: "landlord_e2e_stubborn")
         try "[project]\nname = \"stubborn\"\n".write(
             to: projectDir.appendingPathComponent("pyproject.toml"),
             atomically: true,
@@ -295,7 +295,7 @@ final class LiveEndToEndTests: XCTestCase {
     func testServiceLauncherStartRestartAndStopWithRealNodeServer() async throws {
         try requireLiveE2EEnabled()
 
-        let projectDir = makeTempDir(named: "portscope_e2e_重启 测试")
+        let projectDir = makeTempDir(named: "landlord_e2e_重启 测试")
         try "{\"name\":\"restart-test\"}".write(
             to: projectDir.appendingPathComponent("package.json"),
             atomically: true,
@@ -320,7 +320,7 @@ final class LiveEndToEndTests: XCTestCase {
         spawnedPGIDs.append(handle1.pid)
 
         let running1 = try await waitForDevService(onPort: 18767, timeoutSeconds: 10)
-        XCTAssertEqual(running1.projectName, "portscope_e2e_重启 测试")
+        XCTAssertEqual(running1.projectName, "landlord_e2e_重启 测试")
 
         // Verify RestartCommandResolver infers a valid command
         let resolved = RestartCommandResolver().resolve(for: running1)

@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SOURCES_DIR="$ROOT_DIR/Sources"
-BIN_PATH="$ROOT_DIR/build/PortScope.app/Contents/MacOS/PortScope"
+BIN_PATH="$ROOT_DIR/build/Landlord.app/Contents/MacOS/Landlord"
 
 PASS=0
 FAIL=0
@@ -34,7 +34,7 @@ check_present() {
     fi
 }
 
-echo "=== PortScope Compliance & Security Audit ==="
+echo "=== Landlord Compliance & Security Audit ==="
 
 # 1. Zero networking APIs
 check_absent "No URLSession / Network.framework / NWConnection / socket APIs" \
@@ -61,12 +61,12 @@ check_absent "No log file writing to disk in Sources" \
     '(\.write\(to:|FileHandle\(forWriting|createFile\(atPath:)'
 
 # 7. Whitelisted external commands strictly /usr/sbin/lsof and /bin/ps
-check_present "AllowedSystemCommand whitelists /usr/sbin/lsof" '"/usr/sbin/lsof"' "$SOURCES_DIR/PortScopeCore/SystemCommandRunner.swift"
-check_present "AllowedSystemCommand whitelists /bin/ps" '"/bin/ps"' "$SOURCES_DIR/PortScopeCore/SystemCommandRunner.swift"
+check_present "AllowedSystemCommand whitelists /usr/sbin/lsof" '"/usr/sbin/lsof"' "$SOURCES_DIR/LandlordCore/SystemCommandRunner.swift"
+check_present "AllowedSystemCommand whitelists /bin/ps" '"/bin/ps"' "$SOURCES_DIR/LandlordCore/SystemCommandRunner.swift"
 
 # Check Process() is ONLY instantiated inside SystemCommandRunner.swift
 PROCESS_FILES="$(grep -rl 'Process()' "$SOURCES_DIR" || true)"
-if [[ "$PROCESS_FILES" == "$SOURCES_DIR/PortScopeCore/SystemCommandRunner.swift" ]]; then
+if [[ "$PROCESS_FILES" == "$SOURCES_DIR/LandlordCore/SystemCommandRunner.swift" ]]; then
     echo "[PASS] Process() is exclusively encapsulated in SystemCommandRunner.swift"
     PASS=$((PASS + 1))
 else

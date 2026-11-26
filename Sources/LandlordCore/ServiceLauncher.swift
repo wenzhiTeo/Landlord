@@ -251,7 +251,7 @@ public final class ServiceLauncher: @unchecked Sendable {
         )
     }
 
-    /// Constructs a reliable developer PATH even when PortScope.app is launched from Finder/Spotlight
+    /// Constructs a reliable developer PATH even when Landlord.app is launched from Finder/Spotlight
     /// with macOS's minimal default GUI PATH (`/usr/bin:/bin:/usr/sbin:/sbin`).
     public static func buildDeveloperPATH(home: String, cwd: String, existingPATH: String?) -> String {
         let fm = FileManager.default

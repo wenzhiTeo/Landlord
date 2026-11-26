@@ -1,5 +1,5 @@
 import XCTest
-@testable import PortScopeCore
+@testable import LandlordCore
 
 private struct MockFileChecker: FileExistenceChecking {
     let existingPaths: Set<String>

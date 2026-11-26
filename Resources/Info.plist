@@ -5,17 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>PortScope</string>
+    <string>Landlord</string>
     <key>CFBundleExecutable</key>
-    <string>PortScope</string>
+    <string>Landlord</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.portscope.app</string>
+    <string>com.landlord.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>PortScope</string>
+    <string>Landlord</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -31,7 +31,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>Copyright © 2026 PortScope. Local-only macOS developer utility.</string>
+    <string>Copyright © 2026 Landlord. Local-only macOS developer utility.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>
