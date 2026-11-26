@@ -1,35 +1,71 @@
+<div align="center">
+
 # PortScope
 
-A lightweight, 100% local macOS menu bar utility for inspecting, restarting, launching, and stopping local development servers.
+**A lightweight, 100% local macOS menu bar utility for inspecting, restarting, launching, and stopping local development servers.**
 
-See at a glance which dev services are listening on your Mac — including the **full untruncated launch command**, **working directory (CWD)**, **project name**, **parent runner**, and **uptime** — with zero external dependencies, zero telemetry, and zero outbound network connections.
+[![Release](https://img.shields.io/github/v/release/wenzhiTeo/PortScope?style=flat-square&color=2563eb)](https://github.com/wenzhiTeo/PortScope/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/wenzhiTeo/PortScope/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/wenzhiTeo/PortScope/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/macOS-13%2B%20Universal-1a1d23?style=flat-square&logo=apple&logoColor=white)](#installation)
+[![Swift](https://img.shields.io/badge/Swift-5.9%2B-F05138?style=flat-square&logo=swift&logoColor=white)](Package.swift)
+[![Dependencies](https://img.shields.io/badge/dependencies-0-15803d?style=flat-square)](#security--privacy-model)
+[![License](https://img.shields.io/github/license/wenzhiTeo/PortScope?style=flat-square)](LICENSE)
+
+<br/>
+
+<img src="docs/screenshots/hero-preview.png" alt="PortScope — Running Services & Saved Services Preview" width="880" />
+
+</div>
 
 ---
 
 ## Why PortScope?
 
-When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a PID. PortScope lives quietly in your macOS menu bar (`0%` idle CPU, no polling) and gives you full process provenance plus one-click actions:
+When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a PID — not which project, script, or folder owns that port. PortScope lives quietly in your macOS menu bar (`0%` idle CPU, zero background polling, zero outbound network connections) and gives you complete process provenance with one-click control:
 
 - **Menu Bar Live Count**: Native SwiftUI `MenuBarExtra` (`LSUIElement = YES`, no Dock icon) displaying the active dev service count. Refreshes on demand whenever you open the menu (shows cached results immediately while updating in the background).
 - **Full Provenance**:
   - Compact row: `:port` (single-line multi-port pills), project name (or Java `-jar` / main class), process name, uptime, and a **`LAN`** badge when bound to `*` / `0.0.0.0` / `[::]`.
-  - Expanded drawer: full untruncated `ps -ww` command, parent process command (`npm run dev`, `go run`, `uvicorn --reload`), working directory (CWD), PID/PGID, and clickable listening addresses (IPv4/IPv6 deduplicated).
+  - Expanded drawer: full untruncated `ps -ww` command, parent process command (`pnpm dev`, `npm run dev`, `go run`, `uvicorn --reload`), working directory (CWD), PID/PGID, and clickable listening addresses (IPv4/IPv6 deduplicated).
 - **Smart Dev Filtering**:
-  - **Dev only** mode (default ON) highlights developer runtimes (`node`, `bun`, `deno`, `python*`, `uvicorn`, `gunicorn`, `java`, `ruby`, `php`, `dotnet`, `air`, `go run`, and binaries inside a detected project root) while hiding system daemons (`rapportd`, `ControlCenter`) and desktop apps.
+  - **Dev only** mode (default ON) focuses on developer runtimes (`node`, `bun`, `deno`, `python*`, `uvicorn`, `gunicorn`, `java`, `ruby`, `php`, `dotnet`, `air`, `go run`, and compiled binaries inside a detected project root) while hiding system daemons (`rapportd`, `ControlCenter`) and desktop apps.
   - Docker Desktop / OrbStack listeners are cleanly grouped under **Containers**.
-  - Turn **Dev only** off to view everything with **System & Apps** collapsed by default.
+  - Toggle **Dev only** off to view everything with **System & Apps** collapsed by default.
 - **One-Click Actions**:
   - **Browser**: Open `http://localhost:<lowest-port>` in your default browser.
-  - **Finder / Terminal**: Open the service CWD directly via native `NSWorkspace` (handles spaces & Unicode paths; supports Terminal, iTerm, Warp, Ghostty; no AppleScript or Automation permission prompts).
+  - **Finder / Terminal**: Open the service CWD directly via native `NSWorkspace` (handles spaces & Unicode paths; supports Terminal, iTerm, Warp, Ghostty; zero AppleScript or Automation permission prompts).
   - **Copy**: Copy full launch command or CWD.
   - **Safe Stop (`SIGTERM`) & Force Kill (`SIGKILL`)**:
     - Re-verifies the PID still owns the expected port before signaling (PID reuse protection).
     - Uses safe process-group signaling (`killpg`) so `npm run dev`, `nodemon`, `uvicorn --reload`, and `go run` won't respawn workers — while strictly protecting interactive shells and IDE process groups.
     - Polls every `0.5s` for up to `3s`; if still listening, highlights the row in red and reveals **Force Kill** with inline confirmation.
 - **One-Click Restart & Saved Services Tab**:
-  - **Restart** running dev services directly (automatically prefers parent supervisor commands like `npm start`, `go run`, or `uvicorn --reload`, with auto-discovered `nvm`/`pyenv`/`go`/`homebrew`/`.venv` `PATH`).
+  - **Restart** running dev services directly (automatically prefers parent supervisor commands like `pnpm dev`, `go run`, or `uvicorn --reload`, with auto-discovered `nvm`/`pyenv`/`go`/`homebrew`/`.venv` `PATH`).
   - **Saved Tab**: Bookmark (`★`) any running service or configure custom services (name, CWD, command, expected port, optional `KEY=VALUE` env vars) for one-click **Start / Restart / Stop**, plus bounded **in-memory** startup output (max 80 lines / 16 KB, zero disk log files).
-- **Bilingual UI (EN / 中文)**: Defaults to **English**, with an instant one-click **`EN` / `中`** toggle in the header and Settings.
+- **Bilingual UI (EN / 中文)**: Defaults to **English**, with an instant one-click **`EN` / `中`** switcher in the header and Settings.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/running-overview.png" alt="Running Dev Services & Expanded Provenance" width="420" /><br/>
+      <sub><b>Running Tab</b> — Full command, parent runner, CWD & multi-port pills</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/saved-services.png" alt="Saved Services & One-Click Launch" width="420" /><br/>
+      <sub><b>Saved Tab</b> — Bookmark services for one-click Start, Restart & Stop</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/screenshots/containers-and-zh.png" alt="Containers Grouping & Bilingual EN/ZH Switcher" width="420" /><br/>
+      <sub><b>All Ports, Containers &amp; Bilingual UI (EN / 中文)</b> — Docker multi-port grouping, LAN badge &amp; collapsed System/Apps</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
@@ -50,7 +86,7 @@ Run `./scripts/compliance-check.sh` (or `make audit`) to automatically verify bo
 ## Requirements
 
 - macOS 13.0 (Ventura) or later
-- Xcode 15+ or Swift 5.9+ toolchain (to build from source)
+- Xcode 15+ or Swift 5.9+ toolchain (only needed if building from source)
 
 ---
 
@@ -58,7 +94,7 @@ Run `./scripts/compliance-check.sh` (or `make audit`) to automatically verify bo
 
 ### Option 1: Download Prebuilt App (GitHub Releases)
 
-1. Download the latest `PortScope-vX.Y.Z-macos-universal.dmg` (or `.zip`) from the **Releases** page (supports both Apple Silicon and Intel Macs on macOS 13+).
+1. Download the latest `PortScope-vX.Y.Z-macos-universal.dmg` (or `.zip`) from the [Releases](https://github.com/wenzhiTeo/PortScope/releases/latest) page (supports both Apple Silicon and Intel Macs on macOS 13+).
 2. Drag `PortScope.app` into `/Applications`.
 3. Since releases are ad-hoc signed without a paid Apple Developer ID, clear the macOS quarantine attribute once on first launch:
    ```bash
@@ -97,8 +133,8 @@ You can also open `Package.swift` directly in Xcode.
 Tag and push a version to trigger the automated GitHub Actions Release workflow (unit tests → Universal build → compliance audit → DMG/ZIP + SHA256 publish):
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 ---
@@ -108,9 +144,11 @@ git push origin v1.0.0
 ```text
 PortScope/
 ├── Package.swift                             # Swift 5.9+, zero external dependencies
-├── Makefile                                  # test / build / app / install / audit
+├── Makefile                                  # test / build / app / release / install / audit
 ├── Resources/
 │   └── Info.plist                            # LSUIElement=true, App Sandbox off
+├── docs/
+│   └── screenshots/                          # Retina UI previews for README
 ├── Sources/
 │   ├── PortScopeCore/                        # Pure data & process engine (unit-testable)
 │   │   ├── Models.swift                      # PortService, ListeningEndpoint, ScanSnapshot
@@ -138,7 +176,7 @@ PortScope/
 ├── Tests/PortScopeCoreTests/
 └── scripts/
     ├── generate-icon.swift                   # Programmatic AppIcon.icns generator
-    ├── build-app.sh                          # Release build, bundle assembly & ad-hoc sign
+    ├── build-app.sh                          # Native/Universal build, DMG/ZIP packaging & ad-hoc sign
     └── compliance-check.sh                   # Source & otool -L compliance verifier
 ```
 
