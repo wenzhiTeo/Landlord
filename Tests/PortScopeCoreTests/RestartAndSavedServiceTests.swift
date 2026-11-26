@@ -1,0 +1,182 @@
+import XCTest
+@testable import PortScopeCore
+
+private struct StubFileChecker: FileExistenceChecking {
+    let paths: Set<String>
+    func fileExists(atPath path: String) -> Bool { paths.contains(path) }
+}
+
+final class RestartAndSavedServiceTests: XCTestCase {
+    func testRestartCommandResolverPrefersDevSupervisorsAndRejectsEphemeralOrphans() {
+        let resolver = RestartCommandResolver(
+            fileChecker: StubFileChecker(paths: [
+                "/Users/dev/app",
+                "/Users/dev/go-svc",
+                "/Users/dev/fastapi"
+            ])
+        )
+
+        // 1. `npm start` parent -> prefers parentCommand
+        let npmChild = makeService(
+            command: "node index.js",
+            parentCommand: "npm start",
+            cwd: "/Users/dev/app"
+        )
+        XCTAssertEqual(
+            resolver.resolve(for: npmChild),
+            .restartable(command: "npm start", cwd: "/Users/dev/app", source: .parentSupervisor)
+        )
+
+        // 2. Direct `python app.py` with interactive zsh parent -> uses direct command (NOT zsh!)
+        let pyDirect = makeService(
+            processName: "python3.14",
+            command: "/Users/dev/.pyenv/versions/3.14.3/bin/python app.py",
+            parentCommand: "/bin/zsh -il",
+            cwd: "/Users/dev/app"
+        )
+        XCTAssertEqual(
+            resolver.resolve(for: pyDirect),
+            .restartable(
+                command: "/Users/dev/.pyenv/versions/3.14.3/bin/python app.py",
+                cwd: "/Users/dev/app",
+                source: .directCommand
+            )
+        )
+
+        // 3. `go run main.go` parent + ephemeral go-build binary -> prefers parentCommand
+        let goChild = makeService(
+            processName: "main",
+            command: "/var/folders/yw/abc/T/go-build999/b001/exe/main",
+            parentCommand: "/usr/local/go/bin/go run main.go",
+            cwd: "/Users/dev/go-svc"
+        )
+        XCTAssertEqual(
+            resolver.resolve(for: goChild),
+            .restartable(command: "/usr/local/go/bin/go run main.go", cwd: "/Users/dev/go-svc", source: .parentSupervisor)
+        )
+
+        // 4. Orphan go-build binary without parent -> NOT restartable
+        let orphanGo = makeService(
+            processName: "main",
+            command: "/var/folders/yw/abc/T/go-build999/b001/exe/main",
+            parentCommand: nil,
+            cwd: "/Users/dev/go-svc"
+        )
+        XCTAssertFalse(resolver.resolve(for: orphanGo).isRestartable)
+
+        // 5. `uvicorn --reload` worker -> prefers parent uvicorn command
+        let uvWorker = makeService(
+            processName: "python3.14",
+            command: "/Users/dev/.pyenv/versions/3.14.3/bin/python3 -c from multiprocessing.spawn import spawn_main; spawn_main()",
+            parentCommand: "/Users/dev/.pyenv/versions/3.14.3/bin/python3 -m uvicorn app:app --reload --port 8000",
+            cwd: "/Users/dev/fastapi"
+        )
+        XCTAssertEqual(
+            resolver.resolve(for: uvWorker),
+            .restartable(
+                command: "/Users/dev/.pyenv/versions/3.14.3/bin/python3 -m uvicorn app:app --reload --port 8000",
+                cwd: "/Users/dev/fastapi",
+                source: .parentSupervisor
+            )
+        )
+
+        // 6. Docker container -> NOT restartable
+        let docker = makeService(
+            processName: "com.docker.backend",
+            command: "/Applications/Docker.app/Contents/MacOS/com.docker.backend services",
+            parentCommand: nil,
+            cwd: "/Users/dev/app",
+            category: .container
+        )
+        XCTAssertFalse(resolver.resolve(for: docker).isRestartable)
+    }
+
+    func testSavedServiceEnvParsingPersistenceAndLiveMatching() {
+        let suiteName = "com.portscope.saved.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SavedServiceStore(defaults: defaults)
+        let saved = SavedService(
+            name: "Web API",
+            cwd: "/tmp/my-api",
+            command: "npm run dev",
+            expectedPort: 3000,
+            environmentText: """
+            # Local dev config
+            PORT=3000
+            API_MODE="staging"
+            EMPTY_VAL=
+            """
+        )
+
+        let env = saved.parsedEnvironment()
+        XCTAssertEqual(env["PORT"], "3000")
+        XCTAssertEqual(env["API_MODE"], "staging")
+        XCTAssertEqual(env["EMPTY_VAL"], "")
+        XCTAssertEqual(env.count, 3)
+
+        store.saveAll([saved])
+        let reloaded = store.loadAll()
+        XCTAssertEqual(reloaded, [saved])
+
+        // Matches running service even with /private/tmp normalization
+        let live = makeService(
+            command: "node vite",
+            parentCommand: "npm run dev",
+            cwd: "/private/tmp/my-api",
+            port: 3000
+        )
+        XCTAssertEqual(saved.matchingRunningService(in: [live])?.pid, live.pid)
+
+        // Matches without expectedPort via CWD + parentCommand
+        let portless = SavedService(name: "API", cwd: "/tmp/my-api", command: "npm run dev", expectedPort: nil)
+        XCTAssertEqual(portless.matchingRunningService(in: [live])?.pid, live.pid)
+    }
+
+    func testTerminatorProtectsInteractiveShellButAllowsSingleCommandShellWrapper() {
+        let terminator = ProcessTerminator(currentUIDProvider: { 504 }, ownPGIDProvider: { 99999 })
+
+        let interactiveZsh = ProcessInfoRecord(pid: 200, ppid: 1, pgid: 200, uid: 504, elapsedRaw: "01:00", command: "/bin/zsh -il")
+        let loginZsh = ProcessInfoRecord(pid: 201, ppid: 1, pgid: 201, uid: 504, elapsedRaw: "01:00", command: "-zsh")
+        let runnerZsh = ProcessInfoRecord(pid: 202, ppid: 1, pgid: 202, uid: 504, elapsedRaw: "00:10", command: "/bin/zsh -ilc npm run dev")
+        let shWrapper = ProcessInfoRecord(pid: 203, ppid: 1, pgid: 203, uid: 504, elapsedRaw: "00:10", command: "/bin/sh -c vite")
+
+        XCTAssertFalse(terminator.isSafeGroupLeaderToKill(interactiveZsh, currentUID: 504))
+        XCTAssertFalse(terminator.isSafeGroupLeaderToKill(loginZsh, currentUID: 504))
+        XCTAssertTrue(terminator.isSafeGroupLeaderToKill(runnerZsh, currentUID: 504))
+        XCTAssertTrue(terminator.isSafeGroupLeaderToKill(shWrapper, currentUID: 504))
+    }
+
+    private func makeService(
+        pid: Int32 = 1234,
+        processName: String = "node",
+        command: String,
+        parentCommand: String?,
+        cwd: String?,
+        port: Int = 3000,
+        category: ServiceCategory = .devService,
+        owned: Bool = true
+    ) -> PortService {
+        PortService(
+            pid: pid,
+            ppid: 1000,
+            pgid: 1000,
+            uid: owned ? 504 : 0,
+            processName: processName,
+            displayName: "demo",
+            projectName: "demo",
+            projectRoot: cwd,
+            command: command,
+            parentCommand: parentCommand,
+            parentProcessName: nil,
+            cwd: cwd,
+            elapsedRaw: "00:10",
+            uptimeSeconds: 10,
+            formattedUptime: "10s",
+            endpoints: [ListeningEndpoint(port: port, addresses: ["127.0.0.1"], ipVersions: [.ipv4])],
+            category: category,
+            isOwnedByCurrentUser: owned
+        )
+    }
+}

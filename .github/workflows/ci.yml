@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-verify:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal macOS app bundle
+        run: ./scripts/build-app.sh --universal
+
+      - name: Run compliance & linkage audit
+        run: ./scripts/compliance-check.sh

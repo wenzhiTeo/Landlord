@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: version
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build Universal PortScope.app and package DMG/ZIP
+        run: ./scripts/build-app.sh --universal --package --version "${{ steps.version.outputs.tag }}"
+
+      - name: Run compliance & binary linkage audit
+        run: ./scripts/compliance-check.sh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cat <<'EOF' > release-notes.md
+          ## PortScope __TAG__
+
+          Universal macOS build (`arm64` Apple Silicon + `x86_64` Intel, macOS 13+).
+
+          ### Installation
+          1. Download `PortScope-__TAG__-macos-universal.dmg` (or `.zip`) below.
+          2. Drag **PortScope.app** into `/Applications`.
+          3. **First launch (unsigned open-source build):** Because this build is ad-hoc signed without a paid Apple Developer ID, macOS Gatekeeper flags downloaded binaries. Clear the quarantine flag once:
+             ```bash
+             xattr -dr com.apple.quarantine /Applications/PortScope.app
+             ```
+             Alternatively, build directly from source with `make install` (no Gatekeeper prompt).
+
+          ### Security & Audit
+          - Zero third-party dependencies, zero outbound network connections (`otool -L` verified in CI).
+          - Verify download integrity with `shasum -a 256 -c SHA256SUMS.txt`.
+          EOF
+          sed -i '' "s/__TAG__/${TAG}/g" release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/dist/*.dmg build/dist/*.zip build/dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" \
+              build/dist/*.dmg \
+              build/dist/*.zip \
+              build/dist/SHA256SUMS.txt \
+              --title "PortScope ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes
+          fi

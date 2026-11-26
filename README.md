@@ -1,0 +1,149 @@
+# PortScope
+
+A lightweight, 100% local macOS menu bar utility for inspecting, restarting, launching, and stopping local development servers.
+
+See at a glance which dev services are listening on your Mac — including the **full untruncated launch command**, **working directory (CWD)**, **project name**, **parent runner**, and **uptime** — with zero external dependencies, zero telemetry, and zero outbound network connections.
+
+---
+
+## Why PortScope?
+
+When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a PID. PortScope lives quietly in your macOS menu bar (`0%` idle CPU, no polling) and gives you full process provenance plus one-click actions:
+
+- **Menu Bar Live Count**: Native SwiftUI `MenuBarExtra` (`LSUIElement = YES`, no Dock icon) displaying the active dev service count. Refreshes on demand whenever you open the menu (shows cached results immediately while updating in the background).
+- **Full Provenance**:
+  - Compact row: `:port` (single-line multi-port pills), project name (or Java `-jar` / main class), process name, uptime, and a **`LAN`** badge when bound to `*` / `0.0.0.0` / `[::]`.
+  - Expanded drawer: full untruncated `ps -ww` command, parent process command (`npm run dev`, `go run`, `uvicorn --reload`), working directory (CWD), PID/PGID, and clickable listening addresses (IPv4/IPv6 deduplicated).
+- **Smart Dev Filtering**:
+  - **Dev only** mode (default ON) highlights developer runtimes (`node`, `bun`, `deno`, `python*`, `uvicorn`, `gunicorn`, `java`, `ruby`, `php`, `dotnet`, `air`, `go run`, and binaries inside a detected project root) while hiding system daemons (`rapportd`, `ControlCenter`) and desktop apps.
+  - Docker Desktop / OrbStack listeners are cleanly grouped under **Containers**.
+  - Turn **Dev only** off to view everything with **System & Apps** collapsed by default.
+- **One-Click Actions**:
+  - **Browser**: Open `http://localhost:<lowest-port>` in your default browser.
+  - **Finder / Terminal**: Open the service CWD directly via native `NSWorkspace` (handles spaces & Unicode paths; supports Terminal, iTerm, Warp, Ghostty; no AppleScript or Automation permission prompts).
+  - **Copy**: Copy full launch command or CWD.
+  - **Safe Stop (`SIGTERM`) & Force Kill (`SIGKILL`)**:
+    - Re-verifies the PID still owns the expected port before signaling (PID reuse protection).
+    - Uses safe process-group signaling (`killpg`) so `npm run dev`, `nodemon`, `uvicorn --reload`, and `go run` won't respawn workers — while strictly protecting interactive shells and IDE process groups.
+    - Polls every `0.5s` for up to `3s`; if still listening, highlights the row in red and reveals **Force Kill** with inline confirmation.
+- **One-Click Restart & Saved Services Tab**:
+  - **Restart** running dev services directly (automatically prefers parent supervisor commands like `npm start`, `go run`, or `uvicorn --reload`, with auto-discovered `nvm`/`pyenv`/`go`/`homebrew`/`.venv` `PATH`).
+  - **Saved Tab**: Bookmark (`★`) any running service or configure custom services (name, CWD, command, expected port, optional `KEY=VALUE` env vars) for one-click **Start / Restart / Stop**, plus bounded **in-memory** startup output (max 80 lines / 16 KB, zero disk log files).
+- **Bilingual UI (EN / 中文)**: Defaults to **English**, with an instant one-click **`EN` / `中`** toggle in the header and Settings.
+
+---
+
+## Security & Privacy Model
+
+PortScope is designed to be auditable in minutes:
+
+- **Zero third-party dependencies**: Pure Swift 5.9+ and Apple SDKs (`SwiftUI`, `AppKit`, `Foundation`, `Darwin`).
+- **Zero network activity**: No `URLSession`, `Network.framework`, `CFNetwork`, sockets, tunnels (`cloudflared`/`ngrok`), analytics, crash reporting, or auto-updaters.
+- **Strict command whitelist for scanning**: Read-only discovery exclusively invokes `/usr/sbin/lsof` and `/bin/ps` via absolute paths (no `PATH` lookup, no `sh -c`).
+- **User-scoped only**: Never requests `root`, never installs a privileged helper, never prompts for Accessibility, Automation, or Full Disk Access permissions.
+- **No log files**: Settings and Saved Services are stored exclusively in macOS `UserDefaults`.
+
+Run `./scripts/compliance-check.sh` (or `make audit`) to automatically verify both source code and `otool -L` binary linkage.
+
+---
+
+## Requirements
+
+- macOS 13.0 (Ventura) or later
+- Xcode 15+ or Swift 5.9+ toolchain (to build from source)
+
+---
+
+## Installation
+
+### Option 1: Download Prebuilt App (GitHub Releases)
+
+1. Download the latest `PortScope-vX.Y.Z-macos-universal.dmg` (or `.zip`) from the **Releases** page (supports both Apple Silicon and Intel Macs on macOS 13+).
+2. Drag `PortScope.app` into `/Applications`.
+3. Since releases are ad-hoc signed without a paid Apple Developer ID, clear the macOS quarantine attribute once on first launch:
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/PortScope.app
+   ```
+
+### Option 2: Build from Source (No Gatekeeper Prompt)
+
+```bash
+# Build Release app bundle (build/PortScope.app)
+make app
+
+# Launch directly
+open ./build/PortScope.app
+
+# Build, install to /Applications/PortScope.app, and launch
+make install
+
+# Build Universal binary + DMG/ZIP/SHA256 release artifacts locally
+make release
+
+# Run unit tests
+make test
+
+# Run compliance & binary linkage audit
+make audit
+
+# Run live OS end-to-end tests (spawns temporary local Python/Node/uvicorn/Go servers)
+PORTSCOPE_RUN_LIVE_E2E=1 swift test
+```
+
+You can also open `Package.swift` directly in Xcode.
+
+### Publishing a New Release
+
+Tag and push a version to trigger the automated GitHub Actions Release workflow (unit tests → Universal build → compliance audit → DMG/ZIP + SHA256 publish):
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+---
+
+## Project Layout
+
+```text
+PortScope/
+├── Package.swift                             # Swift 5.9+, zero external dependencies
+├── Makefile                                  # test / build / app / install / audit
+├── Resources/
+│   └── Info.plist                            # LSUIElement=true, App Sandbox off
+├── Sources/
+│   ├── PortScopeCore/                        # Pure data & process engine (unit-testable)
+│   │   ├── Models.swift                      # PortService, ListeningEndpoint, ScanSnapshot
+│   │   ├── Formatters.swift                  # etime parser, Java -jar/main-class extractor
+│   │   ├── Preferences.swift                 # UserDefaults preferences (language, terminal, theme)
+│   │   ├── SystemCommandRunner.swift         # Strict /usr/sbin/lsof & /bin/ps runner
+│   │   ├── LsofParser.swift                  # -F pcnt & cwd parser, IPv4/IPv6 dedup
+│   │   ├── PsParser.swift                    # ps -ww untruncated command & tree parser
+│   │   ├── ProjectResolver.swift             # Project root discovery (.git, package.json, go.mod, ...)
+│   │   ├── ServiceClassifier.swift           # Dev / Container / System & App classifier
+│   │   ├── PortScanner.swift                 # Async batch collector + parent command lookup
+│   │   ├── ProcessTerminator.swift           # PID reuse guard, safe killpg, SIGTERM->SIGKILL
+│   │   ├── RestartCommandResolver.swift      # Smart restart command inference
+│   │   ├── SavedService.swift                # Saved service profiles & live matching
+│   │   └── ServiceLauncher.swift             # Detached launcher + in-memory output ring buffer
+│   └── PortScope/                            # Native SwiftUI MenuBarExtra app
+│       ├── PortScopeApp.swift
+│       ├── PortScopeViewModel.swift
+│       ├── MenuBarPopoverView.swift
+│       ├── PortRowView.swift
+│       ├── SavedServicesView.swift
+│       ├── WorkspaceActions.swift
+│       ├── Localization.swift
+│       └── Theme.swift
+├── Tests/PortScopeCoreTests/
+└── scripts/
+    ├── generate-icon.swift                   # Programmatic AppIcon.icns generator
+    ├── build-app.sh                          # Release build, bundle assembly & ad-hoc sign
+    └── compliance-check.sh                   # Source & otool -L compliance verifier
+```
+
+---
+
+## License
+
+[MIT](LICENSE)

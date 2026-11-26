@@ -1,0 +1,142 @@
+import Foundation
+
+public struct SavedService: Identifiable, Codable, Hashable, Sendable {
+    public let id: UUID
+    public var name: String
+    public var cwd: String
+    public var command: String
+    public var expectedPort: Int?
+    public var environmentText: String
+    public var createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        cwd: String,
+        command: String,
+        expectedPort: Int? = nil,
+        environmentText: String = "",
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.cwd = cwd
+        self.command = command
+        self.expectedPort = expectedPort
+        self.environmentText = environmentText
+        self.createdAt = createdAt
+    }
+
+    /// Parses multiline `KEY=VALUE` environment variable entries (ignoring blank lines and `#` comments).
+    public func parsedEnvironment() -> [String: String] {
+        var result: [String: String] = [:]
+        for rawLine in environmentText.split(whereSeparator: \.isNewline) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            guard let eqIdx = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<eqIdx]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty else { continue }
+            var value = String(trimmed[trimmed.index(after: eqIdx)...]).trimmingCharacters(in: .whitespaces)
+            // Strip matching surrounding single or double quotes
+            if value.count >= 2,
+               (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
+               (value.hasPrefix("'") && value.hasSuffix("'")) {
+                value = String(value.dropFirst().dropLast())
+            }
+            result[key] = value
+        }
+        return result
+    }
+
+    /// Finds the live running `PortService` corresponding to this saved configuration, if currently active.
+    public func matchingRunningService(in services: [PortService]) -> PortService? {
+        let normalizedSelfCwd = Self.normalizePath(cwd)
+        let normalizedSelfCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 1. Exact expectedPort match (preferring same CWD if available)
+        if let expectedPort {
+            let portMatches = services.filter { $0.ports.contains(expectedPort) }
+            if let sameCwd = portMatches.first(where: { Self.normalizePath($0.cwd) == normalizedSelfCwd }) {
+                return sameCwd
+            }
+            if let first = portMatches.first {
+                return first
+            }
+        }
+
+        // 2. Match by normalized CWD + command/parentCommand overlap (for services without fixed expectedPort)
+        let cwdMatches = services.filter { svc in
+            svc.isOwnedByCurrentUser && Self.normalizePath(svc.cwd) == normalizedSelfCwd
+        }
+        if let exactCmd = cwdMatches.first(where: { svc in
+            svc.command.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedSelfCmd ||
+            svc.parentCommand?.trimmingCharacters(in: .whitespacesAndNewlines) == normalizedSelfCmd
+        }) {
+            return exactCmd
+        }
+
+        // 3. Relaxed token match within same CWD (e.g., saved `npm run dev` vs running `node .../vite` with parent `npm run dev`)
+        if !normalizedSelfCmd.isEmpty {
+            if let containsCmd = cwdMatches.first(where: { svc in
+                if let parent = svc.parentCommand, parent.contains(normalizedSelfCmd) {
+                    return true
+                }
+                return svc.command.contains(normalizedSelfCmd)
+            }) {
+                return containsCmd
+            }
+        }
+
+        return nil
+    }
+
+    public func matches(query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        let lowered = trimmed.lowercased()
+        let portQuery = lowered.hasPrefix(":") ? String(lowered.dropFirst()) : lowered
+
+        if name.lowercased().contains(lowered) { return true }
+        if cwd.lowercased().contains(lowered) { return true }
+        if command.lowercased().contains(lowered) { return true }
+        if let expectedPort, String(expectedPort).contains(portQuery) { return true }
+        return false
+    }
+
+    public static func normalizePath(_ path: String?) -> String {
+        guard let path, !path.isEmpty else { return "" }
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        if standardized.hasPrefix("/private/tmp") {
+            return String(standardized.dropFirst("/private".count))
+        }
+        if standardized.hasPrefix("/private/var") {
+            return String(standardized.dropFirst("/private".count))
+        }
+        return standardized
+    }
+}
+
+/// Persists SavedService entries exclusively inside UserDefaults (zero extra files written to disk).
+public final class SavedServiceStore {
+    private let defaults: UserDefaults
+    private let key: String
+
+    public init(
+        defaults: UserDefaults = .standard,
+        key: String = PortScopePreferences.Keys.savedServices
+    ) {
+        self.defaults = defaults
+        self.key = key
+    }
+
+    public func loadAll() -> [SavedService] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([SavedService].self, from: data)) ?? []
+    }
+
+    public func saveAll(_ services: [SavedService]) {
+        if let data = try? JSONEncoder().encode(services) {
+            defaults.set(data, forKey: key)
+        }
+    }
+}
