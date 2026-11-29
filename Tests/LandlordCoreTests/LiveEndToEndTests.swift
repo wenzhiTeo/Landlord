@@ -362,6 +362,85 @@ final class LiveEndToEndTests: XCTestCase {
         XCTAssertTrue(failOutput?.text.contains("boom_startup_error") == true)
     }
 
+    func testRestartPlanPreservesOriginalEnvironmentAndArgumentBoundaries() async throws {
+        try requireLiveE2EEnabled()
+
+        let projectDir = makeTempDir(named: "landlord_e2e_env replay")
+        try "{\"name\":\"env-replay\"}".write(
+            to: projectDir.appendingPathComponent("package.json"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let serverJS = """
+        const http = require('http');
+        const port = Number(process.env.TEST_PORT || 18770);
+        console.log('ARGS:' + JSON.stringify(process.argv.slice(2)) + ' PORT:' + port);
+        const srv = http.createServer((req, res) => res.end('ok'));
+        srv.listen(port, '127.0.0.1');
+        process.on('SIGTERM', () => { srv.close(); process.exit(0); });
+        """
+        try serverJS.write(to: projectDir.appendingPathComponent("server.js"), atomically: true, encoding: .utf8)
+
+        // Started the way a user would in a terminal: env var prefix + an argument containing a space.
+        let launcher = ServiceLauncher()
+        let handle1 = try launcher.launch(
+            command: "TEST_PORT=18771 node server.js 'hello world'",
+            cwd: projectDir.path,
+            outputKey: "e2e-env-1"
+        )
+        spawnedPGIDs.append(handle1.pid)
+        let running1 = try await waitForDevService(onPort: 18771, timeoutSeconds: 10)
+
+        // `ps` lost both the env var and the argument boundary...
+        XCTAssertEqual(RestartCommandResolver().resolve(for: running1).command?.hasSuffix("server.js hello world"), true)
+
+        // ...but the launch plan recovers them from the live process.
+        let plan = try XCTUnwrap(RestartCommandResolver().launchPlan(for: running1))
+        XCTAssertEqual(plan.environment?["TEST_PORT"], "18771")
+        XCTAssertTrue(plan.command.hasSuffix("server.js 'hello world'"), "Unexpected replay command: \(plan.command)")
+
+        let stop1 = await ProcessTerminator().stopGracefully(service: running1)
+        XCTAssertEqual(stop1, .stopped)
+        try await Task.sleep(nanoseconds: 150_000_000)
+
+        let handle2 = try launcher.launch(
+            command: plan.command,
+            cwd: plan.cwd,
+            baseEnvironment: plan.environment,
+            outputKey: "e2e-env-2"
+        )
+        spawnedPGIDs.append(handle2.pid)
+
+        // Comes back on the ORIGINAL port (not the 18770 default) with the original single argument.
+        let running2 = try await waitForDevService(onPort: 18771, timeoutSeconds: 10)
+        XCTAssertNotEqual(running2.pid, running1.pid)
+        let output = launcher.recentOutput(forKey: "e2e-env-2")?.text ?? ""
+        XCTAssertTrue(output.contains(#"ARGS:["hello world"] PORT:18771"#), "Unexpected output: \(output)")
+
+        let stop2 = await ProcessTerminator().stopGracefully(service: running2)
+        XCTAssertEqual(stop2, .stopped)
+    }
+
+    func testLiveReaderDetectsTitleRewrittenProcessAndKeepsItsEnvironment() async throws {
+        try requireLiveE2EEnabled()
+
+        let projectDir = makeTempDir(named: "landlord_e2e_title")
+        let launcher = ServiceLauncher()
+        let handle = try launcher.launch(
+            command: "exec node -e \"process.title='npm run dev'; setTimeout(() => {}, 20000)\"",
+            cwd: projectDir.path,
+            environmentOverrides: ["LANDLORD_TITLE_PROBE": "1"],
+            outputKey: "e2e-title"
+        )
+        spawnedPGIDs.append(handle.pid)
+        try await Task.sleep(nanoseconds: 800_000_000)
+
+        let ctx = try XCTUnwrap(LiveProcessLaunchContextReader().launchContext(pid: handle.pid))
+        XCTAssertEqual(ctx.psStyleCommand.trimmingCharacters(in: .whitespaces), "npm run dev")
+        XCTAssertFalse(ctx.hasIntactArguments)
+        XCTAssertEqual(ctx.environment?["LANDLORD_TITLE_PROBE"], "1")
+    }
+
     // MARK: - Helpers
 
     private func makeTempDir(named name: String) -> URL {

@@ -100,6 +100,11 @@ struct L10n {
     var statusStopped: String { t("Stopped", "已停止") }
     var statusStarting: String { t("Starting…", "启动中…") }
     var statusRestarting: String { t("Restarting…", "重启中…") }
+    var statusPortInUse: String { t("Port in use", "端口被占用") }
+    func portHeldByOther(port: Int, name: String, pid: Int32) -> String {
+        t(":\(port) is held by \(name) (PID \(pid)), not this service",
+          ":\(port) 正被 \(name) (PID \(pid)) 占用，并非此服务")
+    }
     var startButton: String { t("Start", "启动") }
     var restartButton: String { t("Restart", "重启") }
     var stopButton: String { t("Stop", "停止") }
@@ -172,6 +177,14 @@ struct L10n {
     func toastAlreadySaved(_ name: String) -> String { t("\"\(name)\" is already saved", "「\(name)」已在常用服务中") }
     func toastStarted(_ name: String) -> String { t("Started \(name)", "已启动 \(name)") }
     func toastRestarted(_ name: String) -> String { t("Restarted \(name)", "已重启 \(name)") }
+    func toastLaunchedNotListening(_ name: String, port: Int?) -> String {
+        if let port {
+            return t("\(name) launched, but nothing is listening on :\(port) yet",
+                     "\(name) 已执行启动命令，但 :\(port) 尚未开始监听")
+        }
+        return t("\(name) launched, but no listening port detected yet",
+                 "\(name) 已执行启动命令，但尚未检测到监听端口")
+    }
     func toastStartFailed(_ name: String, detail: String) -> String {
         t("Failed to start \(name): \(detail)", "启动 \(name) 失败：\(detail)")
     }

@@ -134,6 +134,44 @@ final class RestartAndSavedServiceTests: XCTestCase {
         XCTAssertEqual(portless.matchingRunningService(in: [live])?.pid, live.pid)
     }
 
+    func testSavedServiceNeverClaimsUnrelatedListenerOnExpectedPort() {
+        let saved = SavedService(name: "A", cwd: "/Users/dev/a", command: "npm run dev", expectedPort: 3000)
+
+        // Another project of the same user holds :3000 -> conflict, not a match (Stop must not target it)
+        let otherProject = makeService(pid: 2001, command: "node server.js", parentCommand: "npm start", cwd: "/Users/dev/b")
+        XCTAssertNil(saved.matchingRunningService(in: [otherProject]))
+        XCTAssertEqual(saved.portConflict(in: [otherProject])?.pid, 2001)
+
+        // Path prefix that is not a subdirectory (`/Users/dev/ab` vs `/Users/dev/a`)
+        let siblingPrefix = makeService(pid: 2002, command: "node server.js", parentCommand: nil, cwd: "/Users/dev/ab")
+        XCTAssertNil(saved.matchingRunningService(in: [siblingPrefix]))
+
+        // Another user's process in the same folder is never "ours"
+        let otherUser = makeService(pid: 2003, command: "node server.js", parentCommand: nil, cwd: "/Users/dev/a", owned: false)
+        XCTAssertNil(saved.matchingRunningService(in: [otherUser]))
+        XCTAssertEqual(saved.portConflict(in: [otherUser])?.pid, 2003)
+
+        // Container daemon forwarding :3000 (cwd elsewhere) -> conflict
+        let docker = makeService(
+            pid: 2004,
+            processName: "com.docker.backend",
+            command: "/Applications/Docker.app/Contents/MacOS/com.docker.backend services",
+            parentCommand: nil,
+            cwd: "/",
+            category: .container
+        )
+        XCTAssertNil(saved.matchingRunningService(in: [docker]))
+
+        // Monorepo: `npm run dev` at the root runs `vite` inside apps/web -> still this service, no conflict
+        let nested = makeService(pid: 2005, command: "node vite", parentCommand: "npm run dev", cwd: "/Users/dev/a/apps/web")
+        XCTAssertEqual(saved.matchingRunningService(in: [otherProject, nested])?.pid, 2005)
+        XCTAssertNil(saved.portConflict(in: [nested]))
+
+        // Exact CWD wins over a nested one
+        let exact = makeService(pid: 2006, command: "node vite", parentCommand: "npm run dev", cwd: "/Users/dev/a")
+        XCTAssertEqual(saved.matchingRunningService(in: [nested, exact])?.pid, 2006)
+    }
+
     func testTerminatorProtectsInteractiveShellButAllowsSingleCommandShellWrapper() {
         let terminator = ProcessTerminator(currentUIDProvider: { 504 }, ownPGIDProvider: { 99999 })
 

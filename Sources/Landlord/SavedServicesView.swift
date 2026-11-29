@@ -22,6 +22,7 @@ struct SavedServicesView: View {
                         SavedServiceRowCard(
                             saved: saved,
                             running: viewModel.runningMatch(for: saved),
+                            conflict: viewModel.portConflict(for: saved),
                             isStarting: viewModel.startingSavedIDs.contains(saved.id),
                             isRestarting: viewModel.restartingSavedIDs.contains(saved.id),
                             output: viewModel.recentOutputs[saved.id.uuidString],
@@ -223,6 +224,7 @@ struct SavedServicesView: View {
 private struct SavedServiceRowCard: View {
     let saved: SavedService
     let running: PortService?
+    let conflict: PortService?
     let isStarting: Bool
     let isRestarting: Bool
     let output: LaunchOutputSnapshot?
@@ -242,6 +244,19 @@ private struct SavedServiceRowCard: View {
 
     private var isRunning: Bool { running != nil }
     private var isBusy: Bool { isStarting || isRestarting }
+    /// Expected port is held by an unrelated process while this service itself is not running.
+    private var blockingConflict: PortService? { isRunning ? nil : conflict }
+    private var statusColor: Color {
+        if isRunning { return theme.success }
+        if isBusy { return theme.accent }
+        if blockingConflict != nil { return theme.warning }
+        return theme.mutedText
+    }
+    private var statusBackground: Color {
+        if isRunning { return theme.success.opacity(0.12) }
+        if blockingConflict != nil, !isBusy { return theme.warningSoft }
+        return theme.elevatedBackground
+    }
     private var hasNonZeroExit: Bool {
         if let code = output?.exitCode, code != 0 { return true }
         return false
@@ -288,12 +303,12 @@ private struct SavedServiceRowCard: View {
 
                         Text(statusLabel)
                             .font(.system(size: 9.5, weight: .medium))
-                            .foregroundColor(isRunning ? theme.success : (isBusy ? theme.accent : theme.mutedText))
+                            .foregroundColor(statusColor)
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(isRunning ? theme.success.opacity(0.12) : theme.elevatedBackground)
+                            .background(statusBackground)
                             .cornerRadius(4)
                     }
 
@@ -385,6 +400,21 @@ private struct SavedServiceRowCard: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
 
+            // Expected port held by an unrelated process: show who, never offer Stop/Restart on it
+            if let blocker = blockingConflict, let port = saved.expectedPort {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 9.5))
+                    Text(verbatim: l10n.portHeldByOther(port: port, name: blocker.displayName, pid: blocker.pid))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .foregroundColor(theme.warning)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 5)
+            }
+
             // Secondary path strip + optional in-memory output toggle
             HStack(spacing: 6) {
                 Image(systemName: "folder")
@@ -461,6 +491,7 @@ private struct SavedServiceRowCard: View {
     private var statusLabel: String {
         if isRestarting { return l10n.statusRestarting }
         if isStarting { return l10n.statusStarting }
-        return isRunning ? l10n.statusRunning : l10n.statusStopped
+        if isRunning { return l10n.statusRunning }
+        return blockingConflict != nil ? l10n.statusPortInUse : l10n.statusStopped
     }
 }

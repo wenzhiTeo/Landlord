@@ -25,10 +25,26 @@ public enum Restartability: Equatable, Sendable {
     }
 }
 
+/// What a restart actually runs: the command, where, and with which environment.
+public struct RestartLaunchPlan: Equatable, Sendable {
+    public let command: String
+    public let cwd: String
+    /// The original process environment (`PORT`, `NODE_ENV`, nvm/pyenv `PATH`, …).
+    /// `nil` when it could not be read; the launcher then falls back to its default developer environment.
+    public let environment: [String: String]?
+
+    public init(command: String, cwd: String, environment: [String: String]?) {
+        self.command = command
+        self.cwd = cwd
+        self.environment = environment
+    }
+}
+
 /// Determines the cleanest shell command to restart or bookmark a currently running `PortService`.
 public struct RestartCommandResolver: Sendable {
     private let classifier: ServiceClassifier
     private let fileChecker: any FileExistenceChecking
+    private let contextReader: any ProcessLaunchContextReading
 
     /// Runner/supervisor executables whose command should be preferred over their ephemeral child process.
     private static let preferredParentRunners: Set<String> = [
@@ -40,10 +56,43 @@ public struct RestartCommandResolver: Sendable {
 
     public init(
         classifier: ServiceClassifier = ServiceClassifier(),
-        fileChecker: any FileExistenceChecking = DefaultFileExistenceChecker()
+        fileChecker: any FileExistenceChecking = DefaultFileExistenceChecker(),
+        contextReader: any ProcessLaunchContextReading = LiveProcessLaunchContextReader()
     ) {
         self.classifier = classifier
         self.fileChecker = fileChecker
+        self.contextReader = contextReader
+    }
+
+    /// Builds the exact restart plan. Must be called while the service is still running (before stopping it).
+    ///
+    /// `resolve(for:)` only knows the `ps` text, which drops env vars (`PORT=4000 npm run dev` shows as `npm run dev`)
+    /// and argument boundaries. Here the source process (parent supervisor or the service itself) is read via
+    /// `KERN_PROCARGS2` to recover its argv, environment and — for a parent supervisor — its own working directory.
+    /// That data is only trusted when its argv still renders to the same text `ps` reported, so a process that
+    /// exited and had its PID reused is never mistaken for the original.
+    public func launchPlan(for service: PortService) -> RestartLaunchPlan? {
+        guard case .restartable(let command, let cwd, let source) = resolve(for: service) else {
+            return nil
+        }
+
+        let sourcePID = source == .parentSupervisor ? service.ppid : service.pid
+        guard let context = contextReader.launchContext(pid: sourcePID),
+              context.psStyleCommand.trimmingCharacters(in: .whitespacesAndNewlines) == command else {
+            return RestartLaunchPlan(command: command, cwd: cwd, environment: nil)
+        }
+
+        let replayCommand = context.hasIntactArguments ? context.shellCommand : command
+
+        // `turbo dev` at a monorepo root spawns `next` in `apps/web`: the parent's command belongs in the parent's CWD.
+        var replayCwd = cwd
+        if source == .parentSupervisor,
+           let parentCwd = contextReader.workingDirectory(pid: sourcePID),
+           fileChecker.fileExists(atPath: parentCwd) {
+            replayCwd = parentCwd
+        }
+
+        return RestartLaunchPlan(command: replayCommand, cwd: replayCwd, environment: context.environment)
     }
 
     public func resolve(for service: PortService) -> Restartability {

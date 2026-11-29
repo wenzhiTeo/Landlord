@@ -49,18 +49,27 @@ public struct SavedService: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Finds the live running `PortService` corresponding to this saved configuration, if currently active.
+    ///
+    /// A listener on `expectedPort` only counts as this service when it is owned by the current user and runs
+    /// inside this service's working directory tree. Anything else on that port is a conflict
+    /// (see `portConflict(in:)`), never a match, so Stop / Restart can't signal an unrelated process.
     public func matchingRunningService(in services: [PortService]) -> PortService? {
         let normalizedSelfCwd = Self.normalizePath(cwd)
         let normalizedSelfCmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        // 1. Exact expectedPort match (preferring same CWD if available)
+        // 1. expectedPort match within this service's CWD tree (exact CWD first, then subdirectories,
+        //    e.g. `pnpm dev` at a monorepo root whose `vite` child runs in `apps/web`)
         if let expectedPort {
-            let portMatches = services.filter { $0.ports.contains(expectedPort) }
+            let portMatches = services.filter { svc in
+                svc.isOwnedByCurrentUser &&
+                svc.ports.contains(expectedPort) &&
+                Self.isPath(Self.normalizePath(svc.cwd), inside: normalizedSelfCwd)
+            }
             if let sameCwd = portMatches.first(where: { Self.normalizePath($0.cwd) == normalizedSelfCwd }) {
                 return sameCwd
             }
-            if let first = portMatches.first {
-                return first
+            if let nested = portMatches.first {
+                return nested
             }
         }
 
@@ -90,6 +99,14 @@ public struct SavedService: Identifiable, Codable, Hashable, Sendable {
         return nil
     }
 
+    /// The process currently holding `expectedPort` when it is NOT this saved service
+    /// (another project, another user, or a container daemon). Starting this service would hit `EADDRINUSE`.
+    public func portConflict(in services: [PortService]) -> PortService? {
+        guard let expectedPort else { return nil }
+        let matchedPID = matchingRunningService(in: services)?.pid
+        return services.first { $0.ports.contains(expectedPort) && $0.pid != matchedPID }
+    }
+
     public func matches(query: String) -> Bool {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return true }
@@ -113,6 +130,14 @@ public struct SavedService: Identifiable, Codable, Hashable, Sendable {
             return String(standardized.dropFirst("/private".count))
         }
         return standardized
+    }
+
+    /// `true` when normalized `path` equals `root` or is a descendant of it (component-wise, so `/a/bc` is not inside `/a/b`).
+    static func isPath(_ path: String, inside root: String) -> Bool {
+        guard !path.isEmpty, !root.isEmpty else { return false }
+        if path == root { return true }
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        return path.hasPrefix(prefix)
     }
 }
 

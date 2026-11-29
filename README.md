@@ -40,8 +40,8 @@ When `EADDRINUSE` hits, running `lsof` only tells you `node` or `python` and a P
     - Uses safe process-group signaling (`killpg`) so `npm run dev`, `nodemon`, `uvicorn --reload`, and `go run` won't respawn workers — while strictly protecting interactive shells and IDE process groups.
     - Polls every `0.5s` for up to `3s`; if still listening, highlights the row in red and reveals **Force Kill** with inline confirmation.
 - **One-Click Restart & Saved Services Tab**:
-  - **Restart** running dev services directly (automatically prefers parent supervisor commands like `pnpm dev`, `go run`, or `uvicorn --reload`, with auto-discovered `nvm`/`pyenv`/`go`/`homebrew`/`.venv` `PATH`).
-  - **Saved Tab**: Bookmark (`★`) any running service or configure custom services (name, CWD, command, expected port, optional `KEY=VALUE` env vars) for one-click **Start / Restart / Stop**, plus bounded **in-memory** startup output (max 80 lines / 16 KB, zero disk log files).
+  - **Restart** running dev services directly (automatically prefers parent supervisor commands like `pnpm dev`, `go run`, or `uvicorn --reload`). The relaunch reuses the original process's exact arguments, environment (`PORT=4000 npm run dev` comes back on `:4000`) and the supervisor's own working directory, read in memory via `sysctl(KERN_PROCARGS2)`; when that can't be read it falls back to the `ps` command with an auto-discovered `nvm`/`pyenv`/`go`/`homebrew`/`.venv` `PATH`.
+  - **Saved Tab**: Bookmark (`★`) any running service or configure custom services (name, CWD, command, expected port, optional `KEY=VALUE` env vars) for one-click **Start / Restart / Stop**, plus bounded **in-memory** startup output (max 80 lines / 16 KB, zero disk log files). A listener on the expected port only counts as the saved service when it runs inside that service's folder; anything else is shown as **Port in use** and is never stopped from the Saved tab.
 - **Bilingual UI (EN / 中文)**: Defaults to **English**, with an instant one-click **`EN` / `中`** switcher in the header and Settings.
 
 ---
@@ -77,6 +77,7 @@ Landlord is designed to be auditable in minutes:
 - **Zero network activity**: No `URLSession`, `Network.framework`, `CFNetwork`, sockets, tunnels (`cloudflared`/`ngrok`), analytics, crash reporting, or auto-updaters.
 - **Strict command whitelist for scanning**: Read-only discovery exclusively invokes `/usr/sbin/lsof` and `/bin/ps` via absolute paths (no `PATH` lookup, no `sh -c`).
 - **User-scoped only**: Never requests `root`, never installs a privileged helper, never prompts for Accessibility, Automation, or Full Disk Access permissions.
+- **Restart reads only what it replays**: the arguments and environment of the process being restarted (your own UID only) are read via `sysctl(KERN_PROCARGS2)` at the moment you click Restart, passed to the new process, and never stored (Saved Services bookmarks don't capture environment variables).
 - **No log files**: Settings and Saved Services are stored exclusively in macOS `UserDefaults`.
 
 Run `./scripts/compliance-check.sh` (or `make audit`) to automatically verify both source code and `otool -L` binary linkage.
@@ -161,7 +162,8 @@ Landlord/
 │   │   ├── ServiceClassifier.swift           # Dev / Container / System & App classifier
 │   │   ├── PortScanner.swift                 # Async batch collector + parent command lookup
 │   │   ├── ProcessTerminator.swift           # PID reuse guard, safe killpg, SIGTERM->SIGKILL
-│   │   ├── RestartCommandResolver.swift      # Smart restart command inference
+│   │   ├── RestartCommandResolver.swift      # Smart restart command inference + exact launch plan
+│   │   ├── ProcessLaunchContext.swift        # KERN_PROCARGS2 argv/env reader, shell quoting
 │   │   ├── SavedService.swift                # Saved service profiles & live matching
 │   │   └── ServiceLauncher.swift             # Detached launcher + in-memory output ring buffer
 │   └── Landlord/                            # Native SwiftUI MenuBarExtra app

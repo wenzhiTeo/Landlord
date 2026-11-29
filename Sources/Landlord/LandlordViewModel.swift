@@ -252,6 +252,11 @@ final class LandlordViewModel: ObservableObject {
         return saved.matchingRunningService(in: services)
     }
 
+    func portConflict(for saved: SavedService) -> PortService? {
+        guard let services = snapshot?.services else { return nil }
+        return saved.portConflict(in: services)
+    }
+
     func openInBrowser(_ service: PortService, port: Int? = nil) {
         let targetPort = port ?? service.primaryPort
         if !WorkspaceActions.openInBrowser(port: targetPort) {
@@ -401,12 +406,22 @@ final class LandlordViewModel: ObservableObject {
             showToast(resolved.reason(language: language) ?? "Cannot restart")
             return
         }
+        // Capture argv / env / parent CWD now, while the original processes still exist.
+        let plan = restartResolver.launchPlan(for: service)
+            ?? RestartLaunchPlan(command: command, cwd: cwd, environment: nil)
 
         restartingPIDs.insert(service.pid)
         let terminator = self.terminator
         let expectedPort = service.primaryPort
         let displayName = service.displayName
         let outputKey = "restart:\(cwd):\(expectedPort)"
+        // The relaunched listener should come back on the same port, inside the same CWD tree.
+        let bootTarget = SavedService(
+            name: displayName,
+            cwd: cwd,
+            command: command,
+            expectedPort: expectedPort > 0 ? expectedPort : nil
+        )
 
         Task {
             defer { self.restartingPIDs.remove(service.pid) }
@@ -437,8 +452,9 @@ final class LandlordViewModel: ObservableObject {
 
             do {
                 _ = try self.launchTracked(
-                    command: command,
-                    cwd: cwd,
+                    command: plan.command,
+                    cwd: plan.cwd,
+                    baseEnvironment: plan.environment,
                     env: [:],
                     outputKey: outputKey
                 )
@@ -450,8 +466,7 @@ final class LandlordViewModel: ObservableObject {
 
             // Poll briefly until the restarted service starts listening again or exits early
             await self.waitForServiceBoot(
-                expectedPort: expectedPort > 0 ? expectedPort : nil,
-                cwd: cwd,
+                target: bootTarget,
                 outputKey: outputKey,
                 displayName: displayName,
                 successToast: self.l10n.toastRestarted(displayName)
@@ -574,8 +589,7 @@ final class LandlordViewModel: ObservableObject {
             }
 
             await self.waitForServiceBoot(
-                expectedPort: saved.expectedPort,
-                cwd: saved.cwd,
+                target: saved,
                 outputKey: outputKey,
                 displayName: saved.name,
                 successToast: self.l10n.toastStarted(saved.name)
@@ -631,9 +645,12 @@ final class LandlordViewModel: ObservableObject {
                 return
             }
 
+            var bootTarget = saved
+            if bootTarget.expectedPort == nil, let port = running?.primaryPort, port > 0 {
+                bootTarget.expectedPort = port
+            }
             await self.waitForServiceBoot(
-                expectedPort: saved.expectedPort ?? running?.primaryPort,
-                cwd: saved.cwd,
+                target: bootTarget,
                 outputKey: outputKey,
                 displayName: saved.name,
                 successToast: self.l10n.toastRestarted(saved.name)
@@ -655,12 +672,14 @@ final class LandlordViewModel: ObservableObject {
     private func launchTracked(
         command: String,
         cwd: String,
+        baseEnvironment: [String: String]? = nil,
         env: [String: String],
         outputKey: String
     ) throws -> LaunchedServiceHandle {
         try launcher.launch(
             command: command,
             cwd: cwd,
+            baseEnvironment: baseEnvironment,
             environmentOverrides: env,
             outputKey: outputKey
         ) { [weak self] output in
@@ -670,15 +689,14 @@ final class LandlordViewModel: ObservableObject {
         }
     }
 
+    /// Polls until `target` shows up as running (same rules the Saved tab uses: expected port inside its CWD tree,
+    /// or CWD + command), the launched shell exits non-zero, or ~5.6s pass without a listener.
     private func waitForServiceBoot(
-        expectedPort: Int?,
-        cwd: String,
+        target: SavedService,
         outputKey: String,
         displayName: String,
         successToast: String
     ) async {
-        let normalizedTargetCwd = SavedService.normalizePath(cwd)
-
         // Poll up to ~5.6 seconds (14 * 400ms) for port binding or early non-zero crash
         for _ in 0..<14 {
             try? await Task.sleep(nanoseconds: 400_000_000)
@@ -691,23 +709,16 @@ final class LandlordViewModel: ObservableObject {
                 return
             }
 
-            if let snap = await scanOnceNow() {
-                let appeared: Bool
-                if let expectedPort {
-                    appeared = snap.services.contains { $0.ports.contains(expectedPort) }
-                } else {
-                    appeared = snap.devServices.contains { SavedService.normalizePath($0.cwd) == normalizedTargetCwd }
-                }
-                if appeared {
-                    showToast(successToast)
-                    return
-                }
+            if let snap = await scanOnceNow(), target.matchingRunningService(in: snap.services) != nil {
+                showToast(successToast)
+                return
             }
         }
 
-        // Launched cleanly in background even if it takes longer to bind a port
+        // Still running (or exited 0) but nothing of ours is listening yet: say so instead of claiming success.
         _ = await scanOnceNow()
-        showToast(successToast)
+        expandedOutputKeys.insert(outputKey)
+        showToast(l10n.toastLaunchedNotListening(displayName, port: target.expectedPort))
     }
 
     // MARK: - Toast & State Cleanup

@@ -68,11 +68,15 @@ public final class ServiceLauncher: @unchecked Sendable {
         _ = lock.withLock { outputByKey.removeValue(forKey: key) }
     }
 
-    /// Spawns `command` in `cwd` under the user's login-interactive zsh environment (`nvm`, `pyenv`, `go`, `homebrew` available),
-    /// detached in its own process group (`pgid == pid`) with clean default signal dispositions (`SIGTERM` works properly).
+    /// Spawns `command` in `cwd` via `/bin/zsh -c`, detached in its own process group (`pgid == pid`)
+    /// with clean default signal dispositions (`SIGTERM` works properly).
+    ///
+    /// - Parameter baseEnvironment: the exact environment to start from, used when replaying a running process.
+    ///   When `nil`, Landlord's own environment plus an inferred developer `PATH` (`nvm`, `pyenv`, `go`, `homebrew`) is used.
     public func launch(
         command: String,
         cwd: String,
+        baseEnvironment: [String: String]? = nil,
         environmentOverrides: [String: String] = [:],
         outputKey: String,
         onOutputUpdated: (@Sendable (LaunchOutputSnapshot) -> Void)? = nil
@@ -126,10 +130,13 @@ public final class ServiceLauncher: @unchecked Sendable {
         let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
         defer { for ptr in cArgs { free(ptr) } }
 
-        var envDict = ProcessInfo.processInfo.environment
+        var envDict = baseEnvironment ?? ProcessInfo.processInfo.environment
         let home = envDict["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
         envDict["HOME"] = home
-        envDict["PATH"] = Self.buildDeveloperPATH(home: home, cwd: cwd, existingPATH: envDict["PATH"])
+        // A replayed environment already carries the PATH the service originally ran with; keep it verbatim.
+        if baseEnvironment == nil || (envDict["PATH"] ?? "").isEmpty {
+            envDict["PATH"] = Self.buildDeveloperPATH(home: home, cwd: cwd, existingPATH: envDict["PATH"])
+        }
         for (k, v) in environmentOverrides {
             envDict[k] = v
         }
