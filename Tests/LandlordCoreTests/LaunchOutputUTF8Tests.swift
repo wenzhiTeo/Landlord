@@ -1,0 +1,42 @@
+import XCTest
+@testable import LandlordCore
+
+final class LaunchOutputUTF8Tests: XCTestCase {
+    func testCompletePrefixHoldsBackOnlyUnfinishedSequences() {
+        let zhong: [UInt8] = [0xE4, 0xB8, 0xAD] // 中
+        let emoji: [UInt8] = [0xF0, 0x9F, 0x9A, 0x80] // 🚀
+
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data("abc".utf8)), 3)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data(zhong)), 3)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data([0x61] + zhong.prefix(1))), 1)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data([0x61] + zhong.prefix(2))), 1)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data(emoji.prefix(3))), 0)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data(zhong + emoji)), 7)
+        // Invalid bytes are never held back forever.
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data([0x61, 0xFF])), 2)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data([0x80, 0x80, 0x80])), 3)
+        XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data()), 0)
+    }
+
+    func testCharacterSplitAcrossWritesIsCapturedIntact() async throws {
+        let launcher = ServiceLauncher()
+        let key = "utf8-split-\(UUID().uuidString)"
+        // 中 = E4 B8 AD, 文 = E6 96 87; the first write stops inside 中.
+        _ = try launcher.launch(
+            command: #"printf '\xe4\xb8'; sleep 0.3; printf '\xad\xe6\x96\x87\n'"#,
+            cwd: NSTemporaryDirectory(),
+            outputKey: key
+        )
+
+        var output: LaunchOutputSnapshot?
+        for _ in 0..<50 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            output = launcher.recentOutput(forKey: key)
+            if output?.exitCode != nil { break }
+        }
+
+        let final = try XCTUnwrap(output)
+        XCTAssertEqual(final.exitCode, 0)
+        XCTAssertEqual(final.lines, ["中文"])
+    }
+}

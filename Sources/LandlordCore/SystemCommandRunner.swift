@@ -26,20 +26,41 @@ public protocol SystemCommandRunning: Sendable {
 
 public enum SystemCommandError: Error, LocalizedError, Sendable {
     case launchFailed(String)
+    case timedOut(command: String, seconds: Double)
 
     public var errorDescription: String? {
         switch self {
         case .launchFailed(let message):
             return "执行系统命令失败: \(message)"
+        case .timedOut(let command, let seconds):
+            return "系统命令超时 (\(Int(seconds))s): \(command)"
         }
     }
 }
 
 public final class LiveSystemCommandRunner: SystemCommandRunning, @unchecked Sendable {
-    public init() {}
+    /// `lsof` can block indefinitely on an unresponsive mount; never let one call stall a scan forever.
+    private let timeout: TimeInterval
+
+    public init(timeout: TimeInterval = 10) {
+        self.timeout = timeout
+    }
 
     public func run(_ command: AllowedSystemCommand, arguments: [String]) async throws -> SystemCommandResult {
-        try await withCheckedThrowingContinuation { continuation in
+        let timeout = self.timeout
+        return try await withCheckedThrowingContinuation { continuation in
+            // Resumed exactly once: by the normal exit path or by the timeout, whichever comes first.
+            let resumeLock = NSLock()
+            var resumed = false
+            func resumeOnce(_ result: Result<SystemCommandResult, Error>) {
+                let shouldResume = resumeLock.withLock { () -> Bool in
+                    if resumed { return false }
+                    resumed = true
+                    return true
+                }
+                if shouldResume { continuation.resume(with: result) }
+            }
+
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: command.executablePath)
@@ -54,8 +75,19 @@ public final class LiveSystemCommandRunner: SystemCommandRunning, @unchecked Sen
                 do {
                     try process.run()
                 } catch {
-                    continuation.resume(throwing: SystemCommandError.launchFailed(error.localizedDescription))
+                    resumeOnce(.failure(SystemCommandError.launchFailed(error.localizedDescription)))
                     return
+                }
+
+                // Read-only tools: SIGKILL is safe. The caller is released right away even if the process
+                // sits in an uninterruptible kernel wait and the reads below only finish later.
+                let pid = process.processIdentifier
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
+                    if process.isRunning { kill(pid, SIGKILL) }
+                    resumeOnce(.failure(SystemCommandError.timedOut(
+                        command: ([command.executablePath] + arguments).joined(separator: " "),
+                        seconds: timeout
+                    )))
                 }
 
                 // Drain stdout and stderr concurrently to avoid pipe buffer deadlocks on large ps/lsof output.
@@ -83,11 +115,11 @@ public final class LiveSystemCommandRunner: SystemCommandRunning, @unchecked Sen
                 let stderr = String(data: stderrData, encoding: .utf8)
                     ?? String(decoding: stderrData, as: UTF8.self)
 
-                continuation.resume(returning: SystemCommandResult(
+                resumeOnce(.success(SystemCommandResult(
                     stdout: stdout,
                     stderr: stderr,
                     exitCode: process.terminationStatus
-                ))
+                )))
             }
         }
     }

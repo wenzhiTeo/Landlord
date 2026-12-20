@@ -217,13 +217,24 @@ public final class ServiceLauncher: @unchecked Sendable {
             onOutputUpdated?(snap)
         }
 
+        // A read can end in the middle of a multi-byte UTF-8 character (CJK text, emoji); carry those bytes
+        // over to the next read instead of decoding them on their own into U+FFFD.
+        var pendingBytes = Data()
         while true {
             let data = readHandle.availableData
             if data.isEmpty {
                 break
             }
-            let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
-            appendChunk(text)
+            pendingBytes.append(data)
+            let completeCount = Self.completeUTF8PrefixLength(pendingBytes)
+            guard completeCount > 0 else { continue }
+            let complete = pendingBytes.prefix(completeCount)
+            pendingBytes = Data(pendingBytes.dropFirst(completeCount))
+            appendChunk(String(decoding: complete, as: UTF8.self))
+        }
+        if !pendingBytes.isEmpty {
+            // Truncated at EOF: decode what is left (invalid bytes become U+FFFD).
+            appendChunk(String(decoding: pendingBytes, as: UTF8.self))
         }
 
         // Reap spawned child process cleanly so no zombies linger
@@ -247,6 +258,30 @@ public final class ServiceLauncher: @unchecked Sendable {
             activeHandles.removeValue(forKey: pid)
         }
         onOutputUpdated?(finalSnap)
+    }
+
+    /// Length of the longest prefix of `bytes` that does not end inside an unfinished UTF-8 sequence.
+    /// Only a lead byte in the last 3 bytes whose sequence is still short is held back; anything else
+    /// (including invalid bytes) is passed through for the decoder to handle.
+    static func completeUTF8PrefixLength(_ bytes: Data) -> Int {
+        let end = bytes.endIndex
+        var index = end
+        let lowerBound = max(bytes.startIndex, end - 3)
+        while index > lowerBound {
+            index -= 1
+            let byte = bytes[index]
+            if byte & 0xC0 == 0x80 { continue } // continuation byte: keep looking for its lead byte
+            let needed: Int
+            switch byte {
+            case 0xC0...0xDF: needed = 2
+            case 0xE0...0xEF: needed = 3
+            case 0xF0...0xF7: needed = 4
+            default: return bytes.count // ASCII or invalid lead: nothing to hold back
+            }
+            let available = end - index
+            return available < needed ? index - bytes.startIndex : bytes.count
+        }
+        return bytes.count
     }
 
     private func stripANSI(_ input: String) -> String {

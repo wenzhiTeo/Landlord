@@ -69,7 +69,9 @@ final class LandlordViewModel: ObservableObject {
     @Published var startingSavedIDs: Set<UUID> = []
     @Published var restartingSavedIDs: Set<UUID> = []
 
-    @Published var savedServices: [SavedService] = []
+    @Published var savedServices: [SavedService] = [] {
+        didSet { recomputeSavedRunningPIDs() }
+    }
     @Published var editingDraft: SavedServiceDraft?
     @Published private(set) var recentOutputs: [String: LaunchOutputSnapshot] = [:]
     @Published var expandedOutputKeys: Set<String> = []
@@ -89,7 +91,13 @@ final class LandlordViewModel: ObservableObject {
     private let savedStore: SavedServiceStore
 
     private var timedOutPIDs: Set<Int32> = []
-    private var scanTask: Task<Void, Never>?
+    private var refreshTask: Task<Void, Never>?
+    /// Every scan gets a number when it starts; a result is applied only if no later-started scan was applied
+    /// already, so a slow scan finishing late can never overwrite fresher data.
+    private var scanGeneration: Int = 0
+    private var appliedScanGeneration: Int = 0
+    /// PIDs of running services that some saved service matches, by the same rule the Saved tab uses.
+    private var savedRunningPIDs: Set<Int32> = []
     private var toastTask: Task<Void, Never>?
     private var lastOpenTriggerTime: Date = .distantPast
 
@@ -176,41 +184,42 @@ final class LandlordViewModel: ObservableObject {
         refresh()
     }
 
+    /// User-visible refresh (spinner + error banner). Coalesced: a tap while one is in flight is ignored.
     func refresh() {
-        if isScanning { return }
+        guard refreshTask == nil else { return }
         isScanning = true
         lastError = nil
 
-        let scanner = self.scanner
-        scanTask?.cancel()
-        scanTask = Task {
-            do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    try await scanner.scan()
-                }.value
-
-                guard !Task.isCancelled else { return }
-                self.snapshot = result
-                self.reconcileTransientState(with: result)
-                self.isScanning = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.lastError = error.localizedDescription
+        refreshTask = Task {
+            defer {
+                self.refreshTask = nil
                 self.isScanning = false
             }
+            _ = await self.scanOnceNow(reportsErrors: true)
         }
     }
 
-    private func scanOnceNow() async -> ScanSnapshot? {
+    /// The single scan path used by refresh and by post-launch polling. Returns this scan's own result
+    /// (callers match against it) even when a newer scan's result is the one shown.
+    private func scanOnceNow(reportsErrors: Bool = false) async -> ScanSnapshot? {
+        scanGeneration += 1
+        let generation = scanGeneration
         let scanner = self.scanner
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 try await scanner.scan()
             }.value
-            self.snapshot = result
-            self.reconcileTransientState(with: result)
+            if generation > appliedScanGeneration {
+                appliedScanGeneration = generation
+                snapshot = result
+                lastError = nil
+                reconcileTransientState(with: result)
+            }
             return result
         } catch {
+            if reportsErrors, generation > appliedScanGeneration {
+                lastError = error.localizedDescription
+            }
             return nil
         }
     }
@@ -233,18 +242,17 @@ final class LandlordViewModel: ObservableObject {
         restartResolver.resolve(for: service)
     }
 
+    /// `true` when the Saved tab shows some saved service as running on this very process.
     func isServiceSaved(_ service: PortService) -> Bool {
-        let normCwd = SavedService.normalizePath(service.cwd)
-        let candidateCmd = restartResolver.resolve(for: service).command ?? service.command
-        return savedServices.contains { saved in
-            if let expected = saved.expectedPort, service.ports.contains(expected),
-               SavedService.normalizePath(saved.cwd) == normCwd {
-                return true
-            }
-            return SavedService.normalizePath(saved.cwd) == normCwd &&
-                saved.command.trimmingCharacters(in: .whitespacesAndNewlines) ==
-                candidateCmd.trimmingCharacters(in: .whitespacesAndNewlines)
+        savedRunningPIDs.contains(service.pid)
+    }
+
+    private func recomputeSavedRunningPIDs() {
+        guard let services = snapshot?.services else {
+            savedRunningPIDs = []
+            return
         }
+        savedRunningPIDs = Set(savedServices.compactMap { $0.matchingRunningService(in: services)?.pid })
     }
 
     func runningMatch(for saved: SavedService) -> PortService? {
@@ -734,6 +742,7 @@ final class LandlordViewModel: ObservableObject {
     }
 
     private func reconcileTransientState(with snapshot: ScanSnapshot) {
+        recomputeSavedRunningPIDs()
         let activePIDs = Set(snapshot.services.map(\.pid))
         expandedPIDs = expandedPIDs.intersection(activePIDs)
         timedOutPIDs = timedOutPIDs.intersection(activePIDs)

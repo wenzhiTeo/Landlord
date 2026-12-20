@@ -61,7 +61,8 @@ final class PortScannerAndTerminatorTests: XCTestCase {
         let runner = MockCommandRunner { cmd, args in
             switch cmd {
             case .lsof:
-                if args.contains("-iTCP") {
+                XCTAssertTrue(args.contains("-iTCP"), "CWD comes from proc_pidinfo, not lsof")
+                do {
                     return SystemCommandResult(stdout: """
                     p1001
                     cnode
@@ -81,16 +82,6 @@ final class PortScannerAndTerminatorTests: XCTestCase {
                     f5
                     tIPv4
                     n127.0.0.1:9999
-                    """, stderr: "", exitCode: 0)
-                } else {
-                    // cwd batch lookup (PID 9999 already exited -> omitted)
-                    return SystemCommandResult(stdout: """
-                    p1001
-                    fcwd
-                    n/Users/dev/code/web-dashboard
-                    p2002
-                    fcwd
-                    n/Users/dev/code/fastapi-svc
                     """, stderr: "", exitCode: 0)
                 }
             case .ps:
@@ -123,7 +114,11 @@ final class PortScannerAndTerminatorTests: XCTestCase {
         let scanner = PortScanner(
             commandRunner: runner,
             projectResolver: resolver,
-            currentUIDProvider: { 504 }
+            currentUIDProvider: { 504 },
+            workingDirectoryProvider: { pid in
+                // PID 9999 already exited -> no CWD
+                [1001: "/Users/dev/code/web-dashboard", 2002: "/Users/dev/code/fastapi-svc"][pid]
+            }
         )
 
         let snapshot = try await scanner.scan()

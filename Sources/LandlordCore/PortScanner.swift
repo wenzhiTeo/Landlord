@@ -6,23 +6,29 @@ public struct PortScanner: Sendable {
     private let projectResolver: ProjectResolver
     private let classifier: ServiceClassifier
     private let currentUIDProvider: @Sendable () -> UInt32
+    private let workingDirectoryProvider: @Sendable (Int32) -> String?
 
     public init(
         commandRunner: any SystemCommandRunning = LiveSystemCommandRunner(),
         projectResolver: ProjectResolver = ProjectResolver(),
         classifier: ServiceClassifier = ServiceClassifier(),
-        currentUIDProvider: @escaping @Sendable () -> UInt32 = { getuid() }
+        currentUIDProvider: @escaping @Sendable () -> UInt32 = { getuid() },
+        workingDirectoryProvider: @escaping @Sendable (Int32) -> String? = {
+            LiveProcessLaunchContextReader().workingDirectory(pid: $0)
+        }
     ) {
         self.commandRunner = commandRunner
         self.projectResolver = projectResolver
         self.classifier = classifier
         self.currentUIDProvider = currentUIDProvider
+        self.workingDirectoryProvider = workingDirectoryProvider
     }
 
-    /// Runs the 3-step batch collection completely off the main thread.
+    /// Runs the batch collection completely off the main thread.
     /// 1. `/usr/sbin/lsof -nP -iTCP -sTCP:LISTEN -F pcnt`
     /// 2. `/bin/ps -ww -o pid=,ppid=,pgid=,uid=,etime=,command= -p <pids>`
-    /// 3. `/usr/sbin/lsof -a -d cwd -p <pids> -F pn`
+    /// 3. Each PID's CWD via `proc_pidinfo(PROC_PIDVNODEPATHINFO)`: in-process, and unlike `lsof -d cwd`
+    ///    it cannot hang on an unresponsive mount. Like `lsof`, it only sees the current user's processes.
     public func scan() async throws -> ScanSnapshot {
         let start = DispatchTime.now()
         let currentUID = currentUIDProvider()
@@ -44,19 +50,20 @@ public struct PortScanner: Sendable {
         let sortedPIDs = groupedByPID.keys.sorted()
         let pidListArg = sortedPIDs.map(String.init).joined(separator: ",")
 
-        // Steps 2 & 3 in parallel: batch `ps` (full command + uid + etime + ppid + pgid) and batch `lsof` (CWD)
-        async let psTask = commandRunner.run(
+        // Step 2: batch `ps` (full command + uid + etime + ppid + pgid)
+        let psResult = try await commandRunner.run(
             .ps,
             arguments: ["-ww", "-o", "pid=,ppid=,pgid=,uid=,etime=,command=", "-p", pidListArg]
         )
-        async let cwdTask = commandRunner.run(
-            .lsof,
-            arguments: ["-a", "-d", "cwd", "-p", pidListArg, "-F", "pn"]
-        )
-
-        let (psResult, cwdResult) = try await (psTask, cwdTask)
         let psMap = PsParser.parse(psResult.stdout)
-        let cwdMap = LsofParser.parseWorkingDirectories(cwdResult.stdout)
+
+        // Step 3: CWD per PID
+        var cwdMap: [Int32: String] = [:]
+        for pid in sortedPIDs where psMap[pid] != nil {
+            if let cwd = workingDirectoryProvider(pid) {
+                cwdMap[pid] = cwd
+            }
+        }
 
         // Optional lightweight parent command lookup for current user's processes (e.g., `npm run dev`, `go run`, `uvicorn --reload`)
         let candidateParentPIDs = Set(
