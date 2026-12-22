@@ -20,15 +20,19 @@ public enum ServiceLaunchError: Error, LocalizedError, Sendable {
     case emptyCommand
     case spawnFailed(Int32)
 
-    public var errorDescription: String? {
-        switch self {
-        case .invalidDirectory(let path):
-            return "Working directory does not exist: \(path)"
-        case .emptyCommand:
-            return "Launch command cannot be empty"
-        case .spawnFailed(let code):
-            return "Failed to launch process (errno \(code))"
+    public func localizedMessage(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.invalidDirectory(let path), .english): return "Working directory does not exist: \(path)"
+        case (.invalidDirectory(let path), .chinese): return "工作目录不存在: \(path)"
+        case (.emptyCommand, .english): return "Launch command cannot be empty"
+        case (.emptyCommand, .chinese): return "启动命令不能为空"
+        case (.spawnFailed(let code), .english): return "Failed to launch process (errno \(code))"
+        case (.spawnFailed(let code), .chinese): return "启动进程失败 (errno \(code))"
         }
+    }
+
+    public var errorDescription: String? {
+        localizedMessage(language: .english)
     }
 }
 

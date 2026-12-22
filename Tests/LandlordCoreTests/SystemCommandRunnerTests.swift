@@ -22,3 +22,18 @@ final class SystemCommandRunnerTests: XCTestCase {
         XCTAssertEqual(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), "\(getpid())")
     }
 }
+
+final class LocalizedErrorMessageTests: XCTestCase {
+    func testErrorsFollowTheUILanguage() {
+        let timeout = SystemCommandError.timedOut(command: "/usr/sbin/lsof -nP", seconds: 10)
+        XCTAssertEqual(timeout.localizedMessage(language: .english), "System command timed out (10s): /usr/sbin/lsof -nP")
+        XCTAssertEqual(timeout.localizedMessage(language: .chinese), "系统命令超时 (10s): /usr/sbin/lsof -nP")
+        XCTAssertEqual(timeout.errorDescription, timeout.localizedMessage(language: .english))
+
+        let launch = ServiceLaunchError.invalidDirectory("/nope")
+        XCTAssertEqual(launch.localizedMessage(language: .english), "Working directory does not exist: /nope")
+        XCTAssertEqual(launch.localizedMessage(language: .chinese), "工作目录不存在: /nope")
+
+        XCTAssertNil(TerminationOutcome.stopped.reason(language: .chinese))
+    }
+}

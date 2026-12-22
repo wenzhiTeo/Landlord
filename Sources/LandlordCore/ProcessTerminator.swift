@@ -23,8 +23,30 @@ public enum TerminationOutcome: Equatable, Sendable {
     case alreadyStopped
     case timedOutStillListening
     case pidReusedOrChanged
-    case refusedNotOwned(String)
-    case failed(String)
+    case refusedNotOwned(reasonEn: String, reasonZh: String)
+    case failed(reasonEn: String, reasonZh: String)
+
+    /// The user-facing reason for `refusedNotOwned` / `failed`; `nil` for the other outcomes.
+    public func reason(language: AppLanguage) -> String? {
+        switch self {
+        case .refusedNotOwned(let en, let zh), .failed(let en, let zh):
+            return language == .english ? en : zh
+        default:
+            return nil
+        }
+    }
+
+    static func notOwned(_ service: PortService) -> TerminationOutcome {
+        .refusedNotOwned(
+            reasonEn: service.cannotStopReason(language: .english) ?? "Owned by another user — cannot stop",
+            reasonZh: service.cannotStopReason(language: .chinese) ?? "无法停止非当前用户的进程"
+        )
+    }
+
+    static let ownerChanged = TerminationOutcome.refusedNotOwned(
+        reasonEn: "Process owner changed — refusing to send signals",
+        reasonZh: "进程所有者已变更，拒绝发送信号"
+    )
 }
 
 public struct SignalPlan: Equatable, Sendable {
@@ -84,7 +106,7 @@ public struct ProcessTerminator: Sendable {
     public func stopGracefully(service: PortService) async -> TerminationOutcome {
         let currentUID = currentUIDProvider()
         guard service.uid == currentUID else {
-            return .refusedNotOwned(service.cannotStopReason ?? "无法停止非当前用户的进程")
+            return .notOwned(service)
         }
 
         // Step 1: Re-verify PID is still listening on at least one of the expected ports (PID reuse guard)
@@ -102,8 +124,8 @@ public struct ProcessTerminator: Sendable {
             return .alreadyStopped
         case .pidReusedOrMismatch:
             return .pidReusedOrChanged
-        case .notOwned(let reason):
-            return .refusedNotOwned(reason)
+        case .ownerChanged:
+            return .ownerChanged
         }
 
         // Step 2: Build safe signal plan (`killpg` when group leader is safe, else supervisor chain + PID)
@@ -131,7 +153,7 @@ public struct ProcessTerminator: Sendable {
     public func forceKill(service: PortService) async -> TerminationOutcome {
         let currentUID = currentUIDProvider()
         guard service.uid == currentUID else {
-            return .refusedNotOwned(service.cannotStopReason ?? "无法强杀非当前用户的进程")
+            return .notOwned(service)
         }
 
         let verification = await verifyPIDStillOwnsPort(
@@ -148,8 +170,8 @@ public struct ProcessTerminator: Sendable {
             return .alreadyStopped
         case .pidReusedOrMismatch:
             return .pidReusedOrChanged
-        case .notOwned(let reason):
-            return .refusedNotOwned(reason)
+        case .ownerChanged:
+            return .ownerChanged
         }
 
         let plan = await buildSafeSignalPlan(for: liveRecord, currentUID: currentUID)
@@ -168,7 +190,10 @@ public struct ProcessTerminator: Sendable {
             }
         }
 
-        return .failed("发送 SIGKILL 后端口仍未释放，请手动检查进程 PID \(service.pid)")
+        return .failed(
+            reasonEn: "Port still held after SIGKILL — check PID \(service.pid) manually",
+            reasonZh: "发送 SIGKILL 后端口仍未释放，请手动检查进程 PID \(service.pid)"
+        )
     }
 
     // MARK: - Signal Plan & Safety Logic (Internal for Unit Testing)
@@ -308,7 +333,7 @@ public struct ProcessTerminator: Sendable {
         case verified(ProcessInfoRecord)
         case notListeningAnymore
         case pidReusedOrMismatch
-        case notOwned(String)
+        case ownerChanged
     }
 
     private func verifyPIDStillOwnsPort(
@@ -321,7 +346,7 @@ public struct ProcessTerminator: Sendable {
         }
 
         guard liveRecord.uid == currentUID else {
-            return .notOwned("进程所有者已变更，拒绝发送信号")
+            return .ownerChanged
         }
 
         let liveSockets = await fetchListeningSockets(forPID: pid)

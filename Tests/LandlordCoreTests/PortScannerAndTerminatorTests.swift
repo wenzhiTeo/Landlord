@@ -219,7 +219,8 @@ final class PortScannerAndTerminatorTests: XCTestCase {
         let outcome = await terminator.stopGracefully(service: rootService)
 
         if case .refusedNotOwned = outcome {
-            // expected
+            XCTAssertEqual(outcome.reason(language: .english), "Root/system process — cannot stop")
+            XCTAssertEqual(outcome.reason(language: .chinese), "root 系统进程，无法停止")
         } else {
             XCTFail("Expected refusedNotOwned, got \(outcome)")
         }

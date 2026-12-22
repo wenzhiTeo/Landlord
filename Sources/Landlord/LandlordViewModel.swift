@@ -70,7 +70,7 @@ final class LandlordViewModel: ObservableObject {
     @Published var restartingSavedIDs: Set<UUID> = []
 
     @Published var savedServices: [SavedService] = [] {
-        didSet { recomputeSavedRunningPIDs() }
+        didSet { recomputeSavedMatches() }
     }
     @Published var editingDraft: SavedServiceDraft?
     @Published private(set) var recentOutputs: [String: LaunchOutputSnapshot] = [:]
@@ -96,8 +96,19 @@ final class LandlordViewModel: ObservableObject {
     /// already, so a slow scan finishing late can never overwrite fresher data.
     private var scanGeneration: Int = 0
     private var appliedScanGeneration: Int = 0
+    // Per-row results, computed once per scan / saved-list change instead of on every render.
+    // Not @Published: they only change together with `snapshot` or `savedServices`, which already publish.
     /// PIDs of running services that some saved service matches, by the same rule the Saved tab uses.
     private var savedRunningPIDs: Set<Int32> = []
+    private var runningMatchBySavedID: [UUID: PortService] = [:]
+    private var conflictBySavedID: [UUID: PortService] = [:]
+    private var restartabilityByPID: [Int32: Restartability] = [:]
+
+    /// Launch output waiting to be published; flushed at most every `outputFlushInterval` so a chatty
+    /// dev server doesn't re-render the popover on every pipe read.
+    private var pendingOutputs: [String: LaunchOutputSnapshot] = [:]
+    private var outputFlushTask: Task<Void, Never>?
+    private static let outputFlushInterval: UInt64 = 150_000_000
     private var toastTask: Task<Void, Never>?
     private var lastOpenTriggerTime: Date = .distantPast
 
@@ -218,7 +229,7 @@ final class LandlordViewModel: ObservableObject {
             return result
         } catch {
             if reportsErrors, generation > appliedScanGeneration {
-                lastError = error.localizedDescription
+                lastError = message(for: error)
             }
             return nil
         }
@@ -239,7 +250,7 @@ final class LandlordViewModel: ObservableObject {
     }
 
     func restartability(for service: PortService) -> Restartability {
-        restartResolver.resolve(for: service)
+        restartabilityByPID[service.pid] ?? restartResolver.resolve(for: service)
     }
 
     /// `true` when the Saved tab shows some saved service as running on this very process.
@@ -247,22 +258,26 @@ final class LandlordViewModel: ObservableObject {
         savedRunningPIDs.contains(service.pid)
     }
 
-    private func recomputeSavedRunningPIDs() {
-        guard let services = snapshot?.services else {
-            savedRunningPIDs = []
-            return
+    private func recomputeSavedMatches() {
+        let services = snapshot?.services ?? []
+        var matches: [UUID: PortService] = [:]
+        var conflicts: [UUID: PortService] = [:]
+        for saved in savedServices {
+            let status = saved.runningStatus(in: services)
+            matches[saved.id] = status.match
+            conflicts[saved.id] = status.conflict
         }
-        savedRunningPIDs = Set(savedServices.compactMap { $0.matchingRunningService(in: services)?.pid })
+        runningMatchBySavedID = matches
+        conflictBySavedID = conflicts
+        savedRunningPIDs = Set(matches.values.map(\.pid))
     }
 
     func runningMatch(for saved: SavedService) -> PortService? {
-        guard let services = snapshot?.services else { return nil }
-        return saved.matchingRunningService(in: services)
+        runningMatchBySavedID[saved.id]
     }
 
     func portConflict(for saved: SavedService) -> PortService? {
-        guard let services = snapshot?.services else { return nil }
-        return saved.portConflict(in: services)
+        conflictBySavedID[saved.id]
     }
 
     func openInBrowser(_ service: PortService, port: Int? = nil) {
@@ -322,12 +337,9 @@ final class LandlordViewModel: ObservableObject {
         guard !stopPhase(for: service.pid).isBusy, !restartingPIDs.contains(service.pid) else { return }
 
         stopPhases[service.pid] = .stopping
-        let terminator = self.terminator
 
         Task {
-            let outcome = await Task.detached(priority: .userInitiated) {
-                await terminator.stopGracefully(service: service)
-            }.value
+            let outcome = await self.terminate { await $0.stopGracefully(service: service) }
 
             switch outcome {
             case .stopped:
@@ -348,7 +360,8 @@ final class LandlordViewModel: ObservableObject {
                 self.stopPhases.removeValue(forKey: service.pid)
                 self.showToast(self.l10n.toastPidChanged(pid: service.pid))
                 self.refresh()
-            case .refusedNotOwned(let reason), .failed(let reason):
+            case .refusedNotOwned, .failed:
+                let reason = outcome.reason(language: self.language) ?? ""
                 self.stopPhases[service.pid] = .failed(reason)
                 self.showToast(reason)
             }
@@ -377,12 +390,9 @@ final class LandlordViewModel: ObservableObject {
             return
         }
         stopPhases[service.pid] = .forceKilling
-        let terminator = self.terminator
 
         Task {
-            let outcome = await Task.detached(priority: .userInitiated) {
-                await terminator.forceKill(service: service)
-            }.value
+            let outcome = await self.terminate { await $0.forceKill(service: service) }
 
             switch outcome {
             case .stopped, .alreadyStopped:
@@ -394,7 +404,8 @@ final class LandlordViewModel: ObservableObject {
                 self.stopPhases.removeValue(forKey: service.pid)
                 self.showToast(self.l10n.toastPidChanged(pid: service.pid))
                 self.refresh()
-            case .refusedNotOwned(let reason), .failed(let reason):
+            case .refusedNotOwned, .failed:
+                let reason = outcome.reason(language: self.language) ?? ""
                 self.stopPhases[service.pid] = .failed(reason)
                 self.showToast(reason)
             case .timedOutStillListening:
@@ -419,10 +430,8 @@ final class LandlordViewModel: ObservableObject {
             ?? RestartLaunchPlan(command: command, cwd: cwd, environment: nil)
 
         restartingPIDs.insert(service.pid)
-        let terminator = self.terminator
         let expectedPort = service.primaryPort
         let displayName = service.displayName
-        let outputKey = "restart:\(cwd):\(expectedPort)"
         // The relaunched listener should come back on the same port, inside the same CWD tree.
         let bootTarget = SavedService(
             name: displayName,
@@ -433,50 +442,15 @@ final class LandlordViewModel: ObservableObject {
 
         Task {
             defer { self.restartingPIDs.remove(service.pid) }
-
-            let stopOutcome = await Task.detached(priority: .userInitiated) {
-                await terminator.stopGracefully(service: service)
-            }.value
-
-            switch stopOutcome {
-            case .stopped, .alreadyStopped:
-                break
-            case .timedOutStillListening:
-                self.timedOutPIDs.insert(service.pid)
-                self.stopPhases[service.pid] = .timedOutAwaitingForceKill
-                self.showToast(self.l10n.toastRestartStopTimedOut(displayName))
-                return
-            case .pidReusedOrChanged:
-                self.showToast(self.l10n.toastPidChanged(pid: service.pid))
-                self.refresh()
-                return
-            case .refusedNotOwned(let reason), .failed(let reason):
-                self.showToast(reason)
-                return
-            }
-
-            // Brief pause to let kernel clear TIME_WAIT / socket bind before relaunch
-            try? await Task.sleep(nanoseconds: 150_000_000)
-
-            do {
-                _ = try self.launchTracked(
-                    command: plan.command,
-                    cwd: plan.cwd,
-                    baseEnvironment: plan.environment,
-                    env: [:],
-                    outputKey: outputKey
-                )
-            } catch {
-                self.showToast(self.l10n.toastStartFailed(displayName, detail: error.localizedDescription))
-                self.refresh()
-                return
-            }
-
-            // Poll briefly until the restarted service starts listening again or exits early
-            await self.waitForServiceBoot(
-                target: bootTarget,
-                outputKey: outputKey,
+            await self.stopAndRelaunch(
+                stopping: service,
                 displayName: displayName,
+                command: plan.command,
+                cwd: plan.cwd,
+                baseEnvironment: plan.environment,
+                env: [:],
+                outputKey: "restart:\(cwd):\(expectedPort)",
+                bootTarget: bootTarget,
                 successToast: self.l10n.toastRestarted(displayName)
             )
         }
@@ -571,6 +545,7 @@ final class LandlordViewModel: ObservableObject {
         savedStore.saveAll(savedServices)
         let key = service.id.uuidString
         recentOutputs.removeValue(forKey: key)
+        pendingOutputs.removeValue(forKey: key)
         expandedOutputKeys.remove(key)
         launcher.clearOutput(forKey: key)
     }
@@ -579,27 +554,16 @@ final class LandlordViewModel: ObservableObject {
         guard !startingSavedIDs.contains(saved.id), !restartingSavedIDs.contains(saved.id) else { return }
 
         startingSavedIDs.insert(saved.id)
-        let outputKey = saved.id.uuidString
-
         Task {
             defer { self.startingSavedIDs.remove(saved.id) }
-
-            do {
-                _ = try self.launchTracked(
-                    command: saved.command,
-                    cwd: saved.cwd,
-                    env: saved.parsedEnvironment(),
-                    outputKey: outputKey
-                )
-            } catch {
-                self.showToast(self.l10n.toastStartFailed(saved.name, detail: error.localizedDescription))
-                return
-            }
-
-            await self.waitForServiceBoot(
-                target: saved,
-                outputKey: outputKey,
+            await self.stopAndRelaunch(
+                stopping: nil,
                 displayName: saved.name,
+                command: saved.command,
+                cwd: saved.cwd,
+                env: saved.parsedEnvironment(),
+                outputKey: saved.id.uuidString,
+                bootTarget: saved,
                 successToast: self.l10n.toastStarted(saved.name)
             )
         }
@@ -609,58 +573,22 @@ final class LandlordViewModel: ObservableObject {
         guard !startingSavedIDs.contains(saved.id), !restartingSavedIDs.contains(saved.id) else { return }
 
         restartingSavedIDs.insert(saved.id)
-        let outputKey = saved.id.uuidString
         let running = runningMatch(for: saved)
-        let terminator = self.terminator
+        var bootTarget = saved
+        if bootTarget.expectedPort == nil, let port = running?.primaryPort, port > 0 {
+            bootTarget.expectedPort = port
+        }
 
         Task {
             defer { self.restartingSavedIDs.remove(saved.id) }
-
-            if let running {
-                let stopOutcome = await Task.detached(priority: .userInitiated) {
-                    await terminator.stopGracefully(service: running)
-                }.value
-
-                switch stopOutcome {
-                case .stopped, .alreadyStopped:
-                    break
-                case .timedOutStillListening:
-                    self.timedOutPIDs.insert(running.pid)
-                    self.stopPhases[running.pid] = .timedOutAwaitingForceKill
-                    self.showToast(self.l10n.toastRestartStopTimedOut(saved.name))
-                    return
-                case .pidReusedOrChanged:
-                    self.showToast(self.l10n.toastPidChanged(pid: running.pid))
-                    self.refresh()
-                    return
-                case .refusedNotOwned(let reason), .failed(let reason):
-                    self.showToast(reason)
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-
-            do {
-                _ = try self.launchTracked(
-                    command: saved.command,
-                    cwd: saved.cwd,
-                    env: saved.parsedEnvironment(),
-                    outputKey: outputKey
-                )
-            } catch {
-                self.showToast(self.l10n.toastStartFailed(saved.name, detail: error.localizedDescription))
-                self.refresh()
-                return
-            }
-
-            var bootTarget = saved
-            if bootTarget.expectedPort == nil, let port = running?.primaryPort, port > 0 {
-                bootTarget.expectedPort = port
-            }
-            await self.waitForServiceBoot(
-                target: bootTarget,
-                outputKey: outputKey,
+            await self.stopAndRelaunch(
+                stopping: running,
                 displayName: saved.name,
+                command: saved.command,
+                cwd: saved.cwd,
+                env: saved.parsedEnvironment(),
+                outputKey: saved.id.uuidString,
+                bootTarget: bootTarget,
                 successToast: self.l10n.toastRestarted(saved.name)
             )
         }
@@ -675,6 +603,74 @@ final class LandlordViewModel: ObservableObject {
     }
 
     // MARK: - Launch Tracking Helpers
+
+    /// Runs a terminator operation off the main actor.
+    private func terminate(
+        _ operation: @escaping @Sendable (ProcessTerminator) async -> TerminationOutcome
+    ) async -> TerminationOutcome {
+        let terminator = self.terminator
+        return await Task.detached(priority: .userInitiated) { await operation(terminator) }.value
+    }
+
+    /// Gracefully stops `service` ahead of a relaunch. Returns `false`, after telling the user why,
+    /// when the relaunch must not go ahead.
+    private func stopBeforeRelaunch(_ service: PortService, displayName: String) async -> Bool {
+        let outcome = await terminate { await $0.stopGracefully(service: service) }
+        switch outcome {
+        case .stopped, .alreadyStopped:
+            return true
+        case .timedOutStillListening:
+            timedOutPIDs.insert(service.pid)
+            stopPhases[service.pid] = .timedOutAwaitingForceKill
+            showToast(l10n.toastRestartStopTimedOut(displayName))
+        case .pidReusedOrChanged:
+            showToast(l10n.toastPidChanged(pid: service.pid))
+            refresh()
+        case .refusedNotOwned, .failed:
+            showToast(outcome.reason(language: language) ?? "")
+        }
+        return false
+    }
+
+    /// Stops `running` (when given), launches `command`, then waits for `bootTarget` to start listening.
+    private func stopAndRelaunch(
+        stopping running: PortService?,
+        displayName: String,
+        command: String,
+        cwd: String,
+        baseEnvironment: [String: String]? = nil,
+        env: [String: String],
+        outputKey: String,
+        bootTarget: SavedService,
+        successToast: String
+    ) async {
+        if let running {
+            guard await stopBeforeRelaunch(running, displayName: displayName) else { return }
+            // Brief pause to let kernel clear TIME_WAIT / socket bind before relaunch
+            try? await Task.sleep(nanoseconds: 150_000_000)
+        }
+
+        do {
+            try launchTracked(
+                command: command,
+                cwd: cwd,
+                baseEnvironment: baseEnvironment,
+                env: env,
+                outputKey: outputKey
+            )
+        } catch {
+            showToast(l10n.toastStartFailed(displayName, detail: message(for: error)))
+            refresh()
+            return
+        }
+
+        await waitForServiceBoot(
+            target: bootTarget,
+            outputKey: outputKey,
+            displayName: displayName,
+            successToast: successToast
+        )
+    }
 
     @discardableResult
     private func launchTracked(
@@ -692,9 +688,36 @@ final class LandlordViewModel: ObservableObject {
             outputKey: outputKey
         ) { [weak self] output in
             Task { @MainActor in
-                self?.recentOutputs[outputKey] = output
+                self?.enqueueOutput(output, forKey: outputKey)
             }
         }
+    }
+
+    private func enqueueOutput(_ output: LaunchOutputSnapshot, forKey key: String) {
+        // Main-actor hops from the reader thread aren't strictly ordered: never let an older chunk
+        // replace a newer snapshot (e.g. the final one carrying the exit code).
+        let latest = pendingOutputs[key] ?? recentOutputs[key]
+        if let latest, latest.updatedAt > output.updatedAt { return }
+        pendingOutputs[key] = output
+
+        if output.exitCode != nil {
+            flushOutputs() // exit status is read by boot polling: publish it right away
+            return
+        }
+        guard outputFlushTask == nil else { return }
+        outputFlushTask = Task {
+            try? await Task.sleep(nanoseconds: Self.outputFlushInterval)
+            guard !Task.isCancelled else { return }
+            self.flushOutputs()
+        }
+    }
+
+    private func flushOutputs() {
+        outputFlushTask?.cancel()
+        outputFlushTask = nil
+        guard !pendingOutputs.isEmpty else { return }
+        recentOutputs.merge(pendingOutputs) { _, new in new } // one mutation, one publish
+        pendingOutputs.removeAll()
     }
 
     /// Polls until `target` shows up as running (same rules the Saved tab uses: expected port inside its CWD tree,
@@ -731,6 +754,15 @@ final class LandlordViewModel: ObservableObject {
 
     // MARK: - Toast & State Cleanup
 
+    /// Error text in the UI language for Landlord's own errors; the system's description otherwise.
+    private func message(for error: Error) -> String {
+        switch error {
+        case let error as SystemCommandError: return error.localizedMessage(language: language)
+        case let error as ServiceLaunchError: return error.localizedMessage(language: language)
+        default: return error.localizedDescription
+        }
+    }
+
     func showToast(_ message: String) {
         toastMessage = message
         toastTask?.cancel()
@@ -742,7 +774,12 @@ final class LandlordViewModel: ObservableObject {
     }
 
     private func reconcileTransientState(with snapshot: ScanSnapshot) {
-        recomputeSavedRunningPIDs()
+        recomputeSavedMatches()
+        var restartability: [Int32: Restartability] = [:]
+        for service in snapshot.services {
+            restartability[service.pid] = restartResolver.resolve(for: service)
+        }
+        restartabilityByPID = restartability
         let activePIDs = Set(snapshot.services.map(\.pid))
         expandedPIDs = expandedPIDs.intersection(activePIDs)
         timedOutPIDs = timedOutPIDs.intersection(activePIDs)

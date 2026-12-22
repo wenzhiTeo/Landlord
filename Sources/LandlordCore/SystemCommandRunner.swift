@@ -28,13 +28,17 @@ public enum SystemCommandError: Error, LocalizedError, Sendable {
     case launchFailed(String)
     case timedOut(command: String, seconds: Double)
 
-    public var errorDescription: String? {
-        switch self {
-        case .launchFailed(let message):
-            return "执行系统命令失败: \(message)"
-        case .timedOut(let command, let seconds):
-            return "系统命令超时 (\(Int(seconds))s): \(command)"
+    public func localizedMessage(language: AppLanguage) -> String {
+        switch (self, language) {
+        case (.launchFailed(let message), .english): return "Failed to run system command: \(message)"
+        case (.launchFailed(let message), .chinese): return "执行系统命令失败: \(message)"
+        case (.timedOut(let command, let seconds), .english): return "System command timed out (\(Int(seconds))s): \(command)"
+        case (.timedOut(let command, let seconds), .chinese): return "系统命令超时 (\(Int(seconds))s): \(command)"
         }
+    }
+
+    public var errorDescription: String? {
+        localizedMessage(language: .english)
     }
 }
 

@@ -102,9 +102,15 @@ public struct SavedService: Identifiable, Codable, Hashable, Sendable {
     /// The process currently holding `expectedPort` when it is NOT this saved service
     /// (another project, another user, or a container daemon). Starting this service would hit `EADDRINUSE`.
     public func portConflict(in services: [PortService]) -> PortService? {
-        guard let expectedPort else { return nil }
-        let matchedPID = matchingRunningService(in: services)?.pid
-        return services.first { $0.ports.contains(expectedPort) && $0.pid != matchedPID }
+        runningStatus(in: services).conflict
+    }
+
+    /// `matchingRunningService(in:)` and `portConflict(in:)` in one pass over `services`.
+    public func runningStatus(in services: [PortService]) -> (match: PortService?, conflict: PortService?) {
+        let match = matchingRunningService(in: services)
+        guard let expectedPort else { return (match, nil) }
+        let conflict = services.first { $0.ports.contains(expectedPort) && $0.pid != match?.pid }
+        return (match, conflict)
     }
 
     public func matches(query: String) -> Bool {
