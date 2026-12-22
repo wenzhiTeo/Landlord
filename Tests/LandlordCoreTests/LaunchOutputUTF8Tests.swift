@@ -18,6 +18,30 @@ final class LaunchOutputUTF8Tests: XCTestCase {
         XCTAssertEqual(ServiceLauncher.completeUTF8PrefixLength(Data()), 0)
     }
 
+    func testPythonOutputShowsUpWhileTheServiceIsStillRunning() async throws {
+        let launcher = ServiceLauncher()
+        let key = "python-unbuffered-\(UUID().uuidString)"
+        let handle = try launcher.launch(
+            command: "exec /usr/bin/python3 -c 'import time; print(\"ready\"); time.sleep(30)'",
+            cwd: NSTemporaryDirectory(),
+            outputKey: key
+        )
+        defer { kill(handle.pid, SIGTERM) }
+
+        for _ in 0..<50 where launcher.recentOutput(forKey: key)?.lines.contains("ready") != true {
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let output = try XCTUnwrap(launcher.recentOutput(forKey: key))
+        XCTAssertTrue(output.lines.contains("ready"))
+        XCTAssertNil(output.exitCode)
+    }
+
+    func testFolderAccessOnlyFailsOnPrivacyDenial() async throws {
+        try await ServiceLauncher.requestFolderAccess(cwd: NSTemporaryDirectory())
+        // A missing folder is left to `launch`, which reports it as such
+        try await ServiceLauncher.requestFolderAccess(cwd: "/nonexistent-\(UUID().uuidString)")
+    }
+
     func testCharacterSplitAcrossWritesIsCapturedIntact() async throws {
         let launcher = ServiceLauncher()
         let key = "utf8-split-\(UUID().uuidString)"

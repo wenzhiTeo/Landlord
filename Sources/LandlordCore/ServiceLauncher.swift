@@ -17,6 +17,7 @@ public struct LaunchedServiceHandle: Sendable {
 
 public enum ServiceLaunchError: Error, LocalizedError, Sendable {
     case invalidDirectory(String)
+    case folderAccessDenied(String)
     case emptyCommand
     case spawnFailed(Int32)
 
@@ -24,6 +25,10 @@ public enum ServiceLaunchError: Error, LocalizedError, Sendable {
         switch (self, language) {
         case (.invalidDirectory(let path), .english): return "Working directory does not exist: \(path)"
         case (.invalidDirectory(let path), .chinese): return "工作目录不存在: \(path)"
+        case (.folderAccessDenied(let path), .english):
+            return "macOS denied access to \(path). Allow Landlord in System Settings > Privacy & Security > Files and Folders"
+        case (.folderAccessDenied(let path), .chinese):
+            return "macOS 拒绝访问 \(path)，请在 系统设置 > 隐私与安全性 > 文件与文件夹 中允许 Landlord"
         case (.emptyCommand, .english): return "Launch command cannot be empty"
         case (.emptyCommand, .chinese): return "启动命令不能为空"
         case (.spawnFailed(let code), .english): return "Failed to launch process (errno \(code))"
@@ -72,6 +77,21 @@ public final class ServiceLauncher: @unchecked Sendable {
         _ = lock.withLock { outputByKey.removeValue(forKey: key) }
     }
 
+    /// Reads `cwd` once, so that macOS asks for access to a protected folder (Documents, Desktop, Downloads…) now,
+    /// and waits for the answer. Otherwise the service itself hangs on its first file read, silent and not
+    /// listening, until the prompt is answered. macOS asks again after every update of an ad-hoc signed app.
+    public static func requestFolderAccess(cwd: String) async throws {
+        let errorCode = await Task.detached { () -> Int32 in
+            guard let dir = opendir(cwd) else { return errno }
+            closedir(dir)
+            return 0
+        }.value
+        // EPERM is a privacy denial; anything else (e.g. a missing folder) is reported by `launch`
+        if errorCode == EPERM {
+            throw ServiceLaunchError.folderAccessDenied(cwd)
+        }
+    }
+
     /// Spawns `command` in `cwd` via `/bin/zsh -c`, detached in its own process group (`pgid == pid`)
     /// with clean default signal dispositions (`SIGTERM` works properly).
     ///
@@ -95,44 +115,22 @@ public final class ServiceLauncher: @unchecked Sendable {
             throw ServiceLaunchError.invalidDirectory(cwd)
         }
 
-        // Create pipe to capture recent stdout/stderr strictly in memory (no disk log files)
-        var pipeFDs: [Int32] = [0, 0]
-        guard Darwin.pipe(&pipeFDs) == 0 else {
-            throw ServiceLaunchError.spawnFailed(errno)
+        // Recent stdout/stderr is captured strictly in memory (no disk log files), through a relay:
+        // service -> servicePipe -> relay -> capturePipe -> Landlord. See `spawnRelay`.
+        let servicePipe = try Self.makePipe()
+        let capturePipe: (read: Int32, write: Int32)
+        do {
+            capturePipe = try Self.makePipe()
+        } catch {
+            Darwin.close(servicePipe.read)
+            Darwin.close(servicePipe.write)
+            throw error
         }
-        let readFD = pipeFDs[0]
-        let writeFD = pipeFDs[1]
-        // Ensure read end is NOT inherited by the spawned child
-        _ = fcntl(readFD, F_SETFD, FD_CLOEXEC)
-
-        var fileActions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&fileActions)
-        posix_spawn_file_actions_addopen(&fileActions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&fileActions, writeFD, STDOUT_FILENO)
-        posix_spawn_file_actions_adddup2(&fileActions, writeFD, STDERR_FILENO)
-        posix_spawn_file_actions_addclose(&fileActions, writeFD)
-        posix_spawn_file_actions_addclose(&fileActions, readFD)
-        posix_spawn_file_actions_addchdir_np(&fileActions, cwd)
-        defer { posix_spawn_file_actions_destroy(&fileActions) }
-
-        var attr: posix_spawnattr_t?
-        posix_spawnattr_init(&attr)
-        var sigDefault = sigset_t()
-        sigfillset(&sigDefault)
-        var sigEmpty = sigset_t()
-        sigemptyset(&sigEmpty)
-        posix_spawnattr_setsigdefault(&attr, &sigDefault)
-        posix_spawnattr_setsigmask(&attr, &sigEmpty)
-        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
-        posix_spawnattr_setpgroup(&attr, 0)
-        defer { posix_spawnattr_destroy(&attr) }
 
         // User-initiated command execution under user's own UID via non-interactive `/bin/zsh -c`
         // with enriched developer PATH (avoids TTY SIGTTOU/SIGTTIN stalls & macOS path_helper reordering).
         let shellPath = "/bin/zsh"
         let argv = [shellPath, "-c", trimmedCmd]
-        let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
-        defer { for ptr in cArgs { free(ptr) } }
 
         var envDict = baseEnvironment ?? ProcessInfo.processInfo.environment
         let home = envDict["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
@@ -141,23 +139,32 @@ public final class ServiceLauncher: @unchecked Sendable {
         if baseEnvironment == nil || (envDict["PATH"] ?? "").isEmpty {
             envDict["PATH"] = Self.buildDeveloperPATH(home: home, cwd: cwd, existingPATH: envDict["PATH"])
         }
+        // Python holds back `print` output when it writes to a pipe, so "Recent Output" would stay empty
+        if baseEnvironment == nil, envDict["PYTHONUNBUFFERED"] == nil {
+            envDict["PYTHONUNBUFFERED"] = "1"
+        }
         for (k, v) in environmentOverrides {
             envDict[k] = v
         }
-        let envStrings = envDict.map { "\($0.key)=\($0.value)" }
-        let cEnv: [UnsafeMutablePointer<CChar>?] = envStrings.map { strdup($0) } + [nil]
-        defer { for ptr in cEnv { free(ptr) } }
 
-        var childPID: pid_t = 0
-        let rc = posix_spawn(&childPID, shellPath, &fileActions, &attr, cArgs, cEnv)
+        let relay = Self.spawnRelay(input: servicePipe.read, output: capturePipe.write)
+        let service = relay.errorCode == 0
+            ? Self.spawn(argv, environment: envDict, cwd: cwd, stdin: nil, stdout: servicePipe.write, stderr: servicePipe.write)
+            : relay
 
-        // Parent closes write end immediately so EOF fires when child + descendants exit
-        Darwin.close(writeFD)
+        // Only the children keep these ends, so EOF arrives when the service and its descendants exit
+        Darwin.close(servicePipe.read)
+        Darwin.close(servicePipe.write)
+        Darwin.close(capturePipe.write)
 
-        guard rc == 0 else {
-            Darwin.close(readFD)
-            throw ServiceLaunchError.spawnFailed(rc)
+        guard service.errorCode == 0 else {
+            Darwin.close(capturePipe.read)
+            if relay.errorCode == 0 {
+                Self.reap(relay.pid) // its input just closed, so it is already exiting
+            }
+            throw ServiceLaunchError.spawnFailed(service.errorCode)
         }
+        let childPID = service.pid
 
         // Reset in-memory buffer for this key
         let initial = LaunchOutputSnapshot(lines: [], exitCode: nil)
@@ -167,7 +174,7 @@ public final class ServiceLauncher: @unchecked Sendable {
         onOutputUpdated?(initial)
 
         // Drain pipe asynchronously into bounded in-memory ring buffer & reap child cleanly upon exit
-        let readHandle = FileHandle(fileDescriptor: readFD, closeOnDealloc: true)
+        let readHandle = FileHandle(fileDescriptor: capturePipe.read, closeOnDealloc: true)
         lock.withLock {
             activeHandles[childPID] = readHandle
         }
@@ -175,6 +182,7 @@ public final class ServiceLauncher: @unchecked Sendable {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.drainOutputAndReap(
                 pid: childPID,
+                relayPID: relay.pid,
                 readHandle: readHandle,
                 outputKey: outputKey,
                 onOutputUpdated: onOutputUpdated
@@ -184,8 +192,92 @@ public final class ServiceLauncher: @unchecked Sendable {
         return LaunchedServiceHandle(pid: childPID, command: trimmedCmd, cwd: cwd)
     }
 
+    // MARK: - Process Spawning
+
+    /// Copies `input` to `output` until `input` closes, and keeps reading when `output` breaks.
+    ///
+    /// Services outlive Landlord. If they wrote straight into Landlord's pipe, quitting or updating the app would
+    /// make their next log line fail with `EPIPE` (Node exits, Python raises). The relay outlives Landlord too,
+    /// in its own process group so that stopping the service never signals it, and exits with the service.
+    static func spawnRelay(input: Int32, output: Int32) -> (pid: pid_t, errorCode: Int32) {
+        // An ignored SIGPIPE survives `exec`; `tee` then carries on after a failed write.
+        spawn(
+            ["/bin/sh", "-c", "trap '' PIPE; exec /usr/bin/tee"],
+            environment: [:],
+            cwd: "/",
+            stdin: input,
+            stdout: output,
+            stderr: nil
+        )
+    }
+
+    /// Both ends are close-on-exec: a child only gets the ends it is explicitly given as stdin / stdout / stderr.
+    static func makePipe() throws -> (read: Int32, write: Int32) {
+        var fds: [Int32] = [0, 0]
+        guard Darwin.pipe(&fds) == 0 else {
+            throw ServiceLaunchError.spawnFailed(errno)
+        }
+        for fd in fds {
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        }
+        return (fds[0], fds[1])
+    }
+
+    /// Spawns `argv` in its own process group (`pgid == pid`) with default signal dispositions.
+    /// A `nil` descriptor means `/dev/null`.
+    private static func spawn(
+        _ argv: [String],
+        environment: [String: String],
+        cwd: String,
+        stdin: Int32?,
+        stdout: Int32?,
+        stderr: Int32?
+    ) -> (pid: pid_t, errorCode: Int32) {
+        var fileActions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fileActions)
+        defer { posix_spawn_file_actions_destroy(&fileActions) }
+        for (source, target) in [(stdin, STDIN_FILENO), (stdout, STDOUT_FILENO), (stderr, STDERR_FILENO)] {
+            if let source {
+                posix_spawn_file_actions_adddup2(&fileActions, source, target)
+            } else {
+                posix_spawn_file_actions_addopen(&fileActions, target, "/dev/null", O_RDWR, 0)
+            }
+        }
+        posix_spawn_file_actions_addchdir_np(&fileActions, cwd)
+
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        var sigDefault = sigset_t()
+        sigfillset(&sigDefault)
+        var sigEmpty = sigset_t()
+        sigemptyset(&sigEmpty)
+        posix_spawnattr_setsigdefault(&attr, &sigDefault)
+        posix_spawnattr_setsigmask(&attr, &sigEmpty)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setpgroup(&attr, 0)
+
+        let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
+        defer { for ptr in cArgs { free(ptr) } }
+        let cEnv: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { for ptr in cEnv { free(ptr) } }
+
+        var pid: pid_t = 0
+        let errorCode = posix_spawn(&pid, argv[0], &fileActions, &attr, cArgs, cEnv)
+        return (pid, errorCode)
+    }
+
+    /// Waits for a child so no zombie lingers, and returns its raw wait status.
+    @discardableResult
+    static func reap(_ pid: pid_t) -> Int32 {
+        var status: Int32 = 0
+        _ = Darwin.waitpid(pid, &status, 0)
+        return status
+    }
+
     private func drainOutputAndReap(
         pid: Int32,
+        relayPID: Int32,
         readHandle: FileHandle,
         outputKey: String,
         onOutputUpdated: (@Sendable (LaunchOutputSnapshot) -> Void)?
@@ -241,9 +333,8 @@ public final class ServiceLauncher: @unchecked Sendable {
             appendChunk(String(decoding: pendingBytes, as: UTF8.self))
         }
 
-        // Reap spawned child process cleanly so no zombies linger
-        var status: Int32 = 0
-        _ = Darwin.waitpid(pid, &status, 0)
+        let status = Self.reap(pid)
+        Self.reap(relayPID)
         let exitCode: Int32
         if (status & 0x7f) == 0 {
             exitCode = (status >> 8) & 0xff

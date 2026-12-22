@@ -656,6 +656,14 @@ final class LandlordViewModel: ObservableObject {
         bootTarget: SavedService,
         successToast: String
     ) async {
+        // Before stopping anything: without folder access the relaunch could not succeed
+        do {
+            try await ServiceLauncher.requestFolderAccess(cwd: cwd)
+        } catch {
+            showToast(l10n.toastStartFailed(displayName, detail: message(for: error)))
+            return
+        }
+
         if let running {
             guard await stopBeforeRelaunch(running, displayName: displayName) else { return }
             // Brief pause to let kernel clear TIME_WAIT / socket bind before relaunch
