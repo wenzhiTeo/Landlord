@@ -540,6 +540,18 @@ final class LandlordViewModel: ObservableObject {
         showToast(l10n.toastSavedService(name))
     }
 
+    /// Reordering a filtered list is ambiguous, so it is only offered while the whole list is shown.
+    var canReorderSavedServices: Bool {
+        savedServices.count > 1 && filteredSavedServices.count == savedServices.count
+    }
+
+    func moveSavedService(id: UUID, toOffset offset: Int) {
+        guard canReorderSavedServices,
+              let reordered = savedServices.moving(id: id, toOffset: offset) else { return }
+        savedServices = reordered
+        savedStore.saveAll(savedServices)
+    }
+
     func deleteSavedService(_ service: SavedService) {
         savedServices.removeAll { $0.id == service.id }
         savedStore.saveAll(savedServices)

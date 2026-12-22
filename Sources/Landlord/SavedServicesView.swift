@@ -5,50 +5,163 @@ struct SavedServicesView: View {
     @ObservedObject var viewModel: LandlordViewModel
     let theme: LandlordTheme
 
+    private static let viewportSpace = "savedServicesViewport"
+    /// Distance from the top / bottom edge at which a drag starts scrolling the list.
+    private static let autoScrollEdge: CGFloat = 28
+
+    private struct RowDrag: Equatable {
+        let id: UUID
+        /// Pointer position in the scroll viewport.
+        let y: CGFloat
+    }
+
+    /// Resets itself when the drag ends or is cancelled.
+    @GestureState private var drag: RowDrag?
+    /// Row frames in the scroll viewport, only measured while dragging.
+    @State private var rowFrames: [UUID: CGRect] = [:]
+
     private var l10n: L10n { viewModel.l10n }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                if viewModel.editingDraft != nil {
-                    editorCard
-                }
-
+        GeometryReader { viewport in
+            ScrollViewReader { scroller in
                 let list = viewModel.filteredSavedServices
-                if list.isEmpty && viewModel.editingDraft == nil {
-                    emptyState
-                } else {
-                    ForEach(list) { saved in
-                        SavedServiceRowCard(
-                            saved: saved,
-                            running: viewModel.runningMatch(for: saved),
-                            conflict: viewModel.portConflict(for: saved),
-                            isStarting: viewModel.startingSavedIDs.contains(saved.id),
-                            isRestarting: viewModel.restartingSavedIDs.contains(saved.id),
-                            output: viewModel.recentOutputs[saved.id.uuidString],
-                            isOutputExpanded: viewModel.expandedOutputKeys.contains(saved.id.uuidString),
-                            theme: theme,
-                            l10n: l10n,
-                            onStart: { viewModel.startSavedService(saved) },
-                            onRestart: { viewModel.restartSavedService(saved) },
-                            onStop: {
-                                if let running = viewModel.runningMatch(for: saved) {
-                                    viewModel.requestStop(running)
-                                }
-                            },
-                            onOpenBrowser: { port in viewModel.openInBrowser(port: port) },
-                            onOpenFinder: { viewModel.openInFinder(cwd: saved.cwd) },
-                            onOpenTerminal: { viewModel.openInTerminal(cwd: saved.cwd) },
-                            onEdit: { viewModel.beginEditSavedService(saved) },
-                            onDelete: { viewModel.deleteSavedService(saved) },
-                            onToggleOutput: { viewModel.toggleOutput(forKey: saved.id.uuidString) }
+                let scrollTarget = autoScrollTarget(in: list, viewportHeight: viewport.size.height)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if viewModel.editingDraft != nil {
+                            editorCard
+                        }
+
+                        if list.isEmpty && viewModel.editingDraft == nil {
+                            emptyState
+                        } else {
+                            rows(list)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+                .coordinateSpace(name: Self.viewportSpace)
+                .onPreferenceChange(RowFramesKey.self) { rowFrames = $0 }
+                // Each scroll step reveals one row, which changes the target and starts the next step.
+                .task(id: scrollTarget) {
+                    guard let scrollTarget else { return }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.linear(duration: 0.15)) {
+                        scroller.scrollTo(scrollTarget.id, anchor: scrollTarget.anchor)
+                    }
+                }
+            }
+        }
+    }
+
+    private func rows(_ list: [SavedService]) -> some View {
+        let dropOffset = visibleDropOffset(in: list)
+        return ForEach(Array(list.enumerated()), id: \.element.id) { index, saved in
+            SavedServiceRowCard(
+                saved: saved,
+                running: viewModel.runningMatch(for: saved),
+                conflict: viewModel.portConflict(for: saved),
+                isStarting: viewModel.startingSavedIDs.contains(saved.id),
+                isRestarting: viewModel.restartingSavedIDs.contains(saved.id),
+                output: viewModel.recentOutputs[saved.id.uuidString],
+                isOutputExpanded: viewModel.expandedOutputKeys.contains(saved.id.uuidString),
+                reorderGesture: viewModel.canReorderSavedServices ? reorderGesture(for: saved.id) : nil,
+                theme: theme,
+                l10n: l10n,
+                onStart: { viewModel.startSavedService(saved) },
+                onRestart: { viewModel.restartSavedService(saved) },
+                onStop: {
+                    if let running = viewModel.runningMatch(for: saved) {
+                        viewModel.requestStop(running)
+                    }
+                },
+                onOpenBrowser: { port in viewModel.openInBrowser(port: port) },
+                onOpenFinder: { viewModel.openInFinder(cwd: saved.cwd) },
+                onOpenTerminal: { viewModel.openInTerminal(cwd: saved.cwd) },
+                onEdit: { viewModel.beginEditSavedService(saved) },
+                onDelete: { viewModel.deleteSavedService(saved) },
+                onToggleOutput: { viewModel.toggleOutput(forKey: saved.id.uuidString) }
+            )
+            .opacity(drag?.id == saved.id ? 0.45 : 1)
+            .background {
+                if drag != nil {
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: RowFramesKey.self,
+                            value: [saved.id: geo.frame(in: .named(Self.viewportSpace))]
                         )
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            // The outermost lines sit on the card edge: auto-scroll stops there, so a line outside would be clipped.
+            .overlay(alignment: .top) {
+                if dropOffset == index { insertionLine.offset(y: index == 0 ? 0 : -6) }
+            }
+            .overlay(alignment: .bottom) {
+                if index == list.count - 1, dropOffset == list.count { insertionLine }
+            }
         }
+    }
+
+    // MARK: - Drag to reorder
+
+    private var insertionLine: some View {
+        Capsule()
+            .fill(theme.accent)
+            .frame(height: 2)
+            .allowsHitTesting(false)
+    }
+
+    private func reorderGesture(for id: UUID) -> AnyGesture<DragGesture.Value> {
+        AnyGesture(
+            DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.viewportSpace))
+                .updating($drag) { value, state, _ in
+                    state = RowDrag(id: id, y: value.location.y)
+                }
+                .onEnded { value in
+                    guard let offset = dropOffset(y: value.location.y, in: viewModel.filteredSavedServices) else { return }
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        viewModel.moveSavedService(id: id, toOffset: offset)
+                    }
+                }
+        )
+    }
+
+    /// The gap the pointer is closest to, or `nil` until every row has been measured.
+    private func dropOffset(y: CGFloat, in list: [SavedService]) -> Int? {
+        let frames = list.compactMap { rowFrames[$0.id] }
+        guard frames.count == list.count else { return nil }
+        return frames.filter { $0.midY < y }.count
+    }
+
+    /// Where to draw the insertion line; `nil` when dropping here would not move the row.
+    private func visibleDropOffset(in list: [SavedService]) -> Int? {
+        guard let drag,
+              let offset = dropOffset(y: drag.y, in: list),
+              list.moving(id: drag.id, toOffset: offset) != nil else { return nil }
+        return offset
+    }
+
+    private struct ScrollTarget: Equatable {
+        let id: UUID
+        let anchor: UnitPoint
+    }
+
+    /// The next partly or fully hidden row in the direction of the edge the pointer is held against.
+    private func autoScrollTarget(in list: [SavedService], viewportHeight: CGFloat) -> ScrollTarget? {
+        guard let drag else { return nil }
+        if drag.y < Self.autoScrollEdge {
+            return list.last { (rowFrames[$0.id]?.minY ?? 0) < -1 }
+                .map { ScrollTarget(id: $0.id, anchor: .top) }
+        }
+        if drag.y > viewportHeight - Self.autoScrollEdge {
+            return list.first { (rowFrames[$0.id]?.maxY ?? 0) > viewportHeight + 1 }
+                .map { ScrollTarget(id: $0.id, anchor: .bottom) }
+        }
+        return nil
     }
 
     private var emptyState: some View {
@@ -221,6 +334,13 @@ struct SavedServicesView: View {
     }
 }
 
+private struct RowFramesKey: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private struct SavedServiceRowCard: View {
     let saved: SavedService
     let running: PortService?
@@ -229,6 +349,8 @@ private struct SavedServiceRowCard: View {
     let isRestarting: Bool
     let output: LaunchOutputSnapshot?
     let isOutputExpanded: Bool
+    /// `nil` hides the drag handle.
+    let reorderGesture: AnyGesture<DragGesture.Value>?
     let theme: LandlordTheme
     let l10n: L10n
 
@@ -241,6 +363,8 @@ private struct SavedServiceRowCard: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     let onToggleOutput: () -> Void
+
+    @State private var isHovered = false
 
     private var isRunning: Bool { running != nil }
     private var isBusy: Bool { isStarting || isRestarting }
@@ -265,6 +389,17 @@ private struct SavedServiceRowCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
+                if let reorderGesture {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(theme.mutedText)
+                        .opacity(isHovered ? 1 : 0.35)
+                        .frame(width: 14, height: 24)
+                        .contentShape(Rectangle())
+                        .gesture(reorderGesture)
+                        .help(l10n.reorderTooltip)
+                }
+
                 // Status dot
                 Circle()
                     .fill(isRunning ? theme.success : (hasNonZeroExit ? theme.danger : theme.mutedText.opacity(0.5)))
@@ -486,6 +621,7 @@ private struct SavedServiceRowCard: View {
                 .stroke(hasNonZeroExit && !isRunning ? theme.dangerBorder : theme.border, lineWidth: 1)
         )
         .cornerRadius(8)
+        .onHover { isHovered = $0 }
     }
 
     private var statusLabel: String {

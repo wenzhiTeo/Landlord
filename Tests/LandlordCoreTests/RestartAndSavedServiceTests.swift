@@ -186,6 +186,25 @@ final class RestartAndSavedServiceTests: XCTestCase {
         XCTAssertTrue(terminator.isSafeGroupLeaderToKill(shWrapper, currentUID: 504))
     }
 
+    func testMovingSavedServiceToOffset() {
+        let list = ["a", "b", "c", "d"].map { SavedService(name: $0, cwd: "/tmp/\($0)", command: "run") }
+        func names(_ index: Int, _ offset: Int) -> String? {
+            list.moving(id: list[index].id, toOffset: offset)?.map(\.name).joined()
+        }
+
+        XCTAssertEqual(names(0, 2), "bacd")
+        XCTAssertEqual(names(0, 4), "bcda")
+        XCTAssertEqual(names(3, 0), "dabc")
+        XCTAssertEqual(names(2, 1), "acbd")
+
+        // The gaps on either side of the item are its current position
+        XCTAssertNil(names(1, 1))
+        XCTAssertNil(names(1, 2))
+        XCTAssertNil(names(0, 5))
+        XCTAssertNil(names(0, -1))
+        XCTAssertNil(list.moving(id: UUID(), toOffset: 0))
+    }
+
     private func makeService(
         pid: Int32 = 1234,
         processName: String = "node",

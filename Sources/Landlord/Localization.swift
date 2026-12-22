@@ -110,6 +110,7 @@ struct L10n {
     var stopButton: String { t("Stop", "停止") }
     var editButton: String { t("Edit", "编辑") }
     var deleteButton: String { t("Delete", "删除") }
+    var reorderTooltip: String { t("Drag to reorder", "拖动排序") }
     var saveButton: String { t("Save", "保存") }
     var browseButton: String { t("Browse…", "选择…") }
     var formTitleAdd: String { t("Add Saved Service", "添加常用服务") }

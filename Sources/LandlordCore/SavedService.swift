@@ -147,6 +147,20 @@ public struct SavedService: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+extension Array where Element == SavedService {
+    /// Moves the service with `id` into the gap at `offset` (`0` = before the first item, `count` = after the last),
+    /// counted in the current order. Returns `nil` when that leaves the order unchanged or `id` is unknown.
+    public func moving(id: UUID, toOffset offset: Int) -> [SavedService]? {
+        guard let from = firstIndex(where: { $0.id == id }),
+              (0...count).contains(offset),
+              offset != from, offset != from + 1 else { return nil }
+        var result = self
+        let item = result.remove(at: from)
+        result.insert(item, at: offset > from ? offset - 1 : offset)
+        return result
+    }
+}
+
 /// Persists SavedService entries exclusively inside UserDefaults (zero extra files written to disk).
 public final class SavedServiceStore {
     private let defaults: UserDefaults
