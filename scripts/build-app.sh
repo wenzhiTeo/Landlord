@@ -77,8 +77,16 @@ else
     VERSION_TAG="v${CLEAN_VERSION}"
 fi
 
-echo "==> [4/5] Applying local ad-hoc code signature (no sandbox, no quarantine)..."
-/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE"
+# An ad-hoc signature changes with every build, so macOS treats each one as a new app and asks for folder access
+# again. A self-signed certificate with this name in the login keychain keeps local builds recognizable.
+LOCAL_IDENTITY="Landlord Local Signing"
+SIGN_IDENTITY="-"
+if [[ "$PACKAGE" == false ]] && /usr/bin/security find-identity -p codesigning | grep -qF "\"$LOCAL_IDENTITY\""; then
+    SIGN_IDENTITY="$LOCAL_IDENTITY"
+fi
+
+echo "==> [4/5] Applying code signature (identity: $SIGN_IDENTITY; no sandbox, no quarantine)..."
+/usr/bin/codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 
 echo "==> [5/5] Verifying bundle..."
 /usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
